@@ -419,8 +419,9 @@ class _GuideOverlayState extends State<GuideOverlay> {
                               ),
                             ],
                           ),
-                          Row(
-                            mainAxisSize: MainAxisSize.min,
+                          // Wrap, not Row: action + hide labels must
+                          // never overflow the bubble on narrow widths.
+                          Wrap(
                             children: [
                               if (actionLabel != null && tip.onAction != null)
                                 TextButton(

@@ -100,6 +100,9 @@ jobs:
       - name: Analyze Flutter
         run: flutter analyze --no-fatal-infos
 
+      - name: Generate bundled audio assets
+        run: python3 tool/generate_audio.py
+
       - name: Run Flutter tests including published content retry
         run: flutter test --timeout 60s -r expanded
 
@@ -252,6 +255,9 @@ jobs:
 
       - name: Install dependencies
         run: flutter pub get
+
+      - name: Generate bundled audio assets
+        run: python3 tool/generate_audio.py
 
       - name: Verify original app notification consent behavior
         run: flutter test --timeout 60s -r expanded --dart-define=PUSH_CONFIGURED=true test/first_launch_push_permission_test.dart
