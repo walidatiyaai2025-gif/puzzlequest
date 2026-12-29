@@ -90,6 +90,7 @@ class HomeWheelEntry extends StatelessWidget {
     required this.freeAvailable,
     required this.onTap,
     this.height = 52,
+    this.entryKey = const ValueKey('home-wheel-entry'),
   });
 
   final String title;
@@ -97,6 +98,7 @@ class HomeWheelEntry extends StatelessWidget {
   final bool freeAvailable;
   final VoidCallback onTap;
   final double height;
+  final Key entryKey;
 
   @override
   Widget build(BuildContext context) {
@@ -107,7 +109,7 @@ class HomeWheelEntry extends StatelessWidget {
       child: Material(
         color: Colors.transparent,
         child: InkWell(
-          key: const ValueKey('home-wheel-entry'),
+          key: entryKey,
           onTap: onTap,
           borderRadius: BorderRadius.circular(16),
           child: Container(

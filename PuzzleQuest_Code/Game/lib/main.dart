@@ -16,6 +16,8 @@ import 'widgets/persistent_banner_layout.dart';
 import 'core/ad_policy.dart';
 import 'core/ads_service.dart';
 import 'core/orientation.dart';
+import 'core/guide_policy.dart';
+import 'widgets/guide_overlay.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -356,6 +358,7 @@ class _PuzzleQuestAppState extends State<PuzzleQuestApp> with WidgetsBindingObse
 
   final _navigator=GlobalKey<NavigatorState>();
   bool _firstLaunchChecked=false;
+  bool _guideWelcomeChecked=false;
   bool _startupComplete=false;
   bool _startupFinishScheduled=false;
 
@@ -405,6 +408,18 @@ class _PuzzleQuestAppState extends State<PuzzleQuestApp> with WidgetsBindingObse
           if(mounted)unawaited(_checkAppUpdate());
         });
       }
+      // Guide welcome: once ever (policy-capped), on first arrival home.
+      // Checked only when home is actually reachable, so a player who
+      // signs in later in this session still gets the welcome then.
+      if(session.ready && _startupComplete && !_guideWelcomeChecked &&
+          (session.authenticated || session.offlineGuest)){
+        _guideWelcomeChecked=true;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if(mounted)unawaited(GuideTips.instance.maybeShow(
+            context:GuideContext.welcome,
+            guideEnabled:session.guideEnabled));
+        });
+      }
       if(session.ready && _startupComplete && PushService.enabledInBuild && !_firstLaunchChecked){
         _firstLaunchChecked=true;
         WidgetsBinding.instance.addPostFrameCallback((_){
@@ -439,6 +454,8 @@ class _PuzzleQuestAppState extends State<PuzzleQuestApp> with WidgetsBindingObse
           body:PQBackdrop(child:child??const SizedBox()),
           footer:showFooterBanner ? AppFooterBanner(session:session) : null,
         ),
+        // Guide bubble above routes, below the mandatory-update overlay.
+        GuideOverlay(session:session),
         _updateOverlay(session),
       ]),
     ),

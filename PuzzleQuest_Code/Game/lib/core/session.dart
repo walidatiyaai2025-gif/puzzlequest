@@ -77,6 +77,9 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
   /// Wave-2 life effects (parallax/tilt/village aliveness) and the
   /// low-end performance mode that thins them out. Presentation only.
   bool lifeEffectsEnabled = true, lowEndMode = false;
+  /// Wave-3 guide character (Noor) tips. Default on; presentation only,
+  /// never influences rewards/hints. Persisted like the toggles above.
+  bool guideEnabled = true;
   final Set<Object> _voiceAudioOwners={};
   bool get gameSoundEnabled=>soundEnabled&&_voiceAudioOwners.isEmpty;
   void holdVoiceAudio(Object owner){_voiceAudioOwners.add(owner);}
@@ -423,6 +426,7 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
       hapticsEnabled=prefs.getBool('puzzlequest.haptics_enabled')??true;
       lifeEffectsEnabled=prefs.getBool('puzzlequest.life_effects_enabled')??true;
       lowEndMode=prefs.getBool('puzzlequest.low_end_mode')??false;
+      guideEnabled=prefs.getBool('puzzlequest.guide_enabled')??true;
       offlineGuest=prefs.getBool('puzzlequest.offline_guest')??false;
       selectedWorldId=prefs.getString('puzzlequest.selected_world')??'green_valley';
       selectedVillageId=prefs.getString('puzzlequest.selected_village');
@@ -525,6 +529,10 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> setLowEndMode(bool value) async {
     lowEndMode=value; notifyListeners();
     await (await SharedPreferences.getInstance()).setBool('puzzlequest.low_end_mode',value);
+  }
+  Future<void> setGuideEnabled(bool value) async {
+    guideEnabled=value; notifyListeners();
+    await (await SharedPreferences.getInstance()).setBool('puzzlequest.guide_enabled',value);
   }
 
   Future<void> _authorize(Map<String, dynamic> response) async {

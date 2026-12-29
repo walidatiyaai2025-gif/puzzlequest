@@ -33,11 +33,15 @@ import '../widgets/world_progress.dart';
 import '../widgets/world_image_reveal.dart';
 import '../widgets/design_polish.dart';
 import '../widgets/life_effects.dart';
+import '../widgets/animated_logo_intro.dart';
 import '../core/life_motion_policy.dart';
+import '../core/guide_policy.dart';
+import '../widgets/guide_overlay.dart';
 import '../game/gameplay.dart';
 import 'player_wallet_screen.dart';
 import 'friends_arena_screen.dart';
 import 'wheel_screen.dart';
+import 'daily_challenge_screen.dart';
 import '../core/content.dart';
 import '../core/studio_artwork.dart';
 import 'dart:typed_data';
@@ -81,7 +85,7 @@ const _screenTitles=<int, List<String>>{
   38:['الإعلان غير متاح','Ad Unavailable'],39:['حالات النظام','System States'],
   40:['خيارات الخصوصية','Privacy Consent'],
   41:['محفظتي','My Wallet'],42:['تحدي الأصدقاء','Friends Arena'],
-  43:['عجلة الحظ اليومية','Daily Wheel'],
+  43:['عجلة الحظ اليومية','Daily Wheel'],44:['تحدي اليوم','Daily Challenge'],
 };
 
 /// Ordered CMS levels only: never skip a locked or unpublished stage.
@@ -332,6 +336,7 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
         _queries.remove('village');
         _queries.remove('missions');
         _queries.remove('wheel-home');
+        _queries.remove('daily-home');
       }
     });
   }
@@ -599,6 +604,8 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
       onPlay:(challengeId,levelId,mode)=>unawaited(_openArenaAttempt(challengeId,levelId,mode)),
       onSelectStage:(level)=>showFriendChallengePicker(context,s,level));
     case 43:return WheelScreen(session:s);
+    case 44:return DailyChallengeScreen(session:s,
+      onPlay:(levelId)=>unawaited(_openDailyChallenge(levelId)));
     default:return PQEmpty(text:_title());
   }}
   bool _openingArenaAttempt=false;
@@ -620,6 +627,17 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
     }catch(e){if(mounted&&s.api.token==bearer)_notice(_errorText(e));}
     finally{session.releaseArenaNavigation(reservation);_openingArenaAttempt=false;}
   }
+  bool _openingDaily=false;
+  Future<void> _openDailyChallenge(String levelId)async{
+    if(_openingDaily||s.offline||s.reauthenticationRequired)return;
+    _openingDaily=true;
+    try{
+      if(s.level(levelId)==null)await s.refreshCatalog();
+      if(!mounted||s.level(levelId)==null)return;
+      await _navigate(6,{'level':levelId,'daily_challenge':true});
+    }catch(e){if(mounted)_notice(_errorText(e));}
+    finally{_openingDaily=false;}
+  }
   Widget _scroll(Widget child)=>SingleChildScrollView(padding:const EdgeInsets.fromLTRB(16,8,16,24),child:child);
   Widget _stack(List<Widget> children)=>Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:children);
   Widget _splash() => LayoutBuilder(builder: (context, bounds) {
@@ -632,7 +650,15 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
           child: DecoratedBox(decoration: _splashPanel())),
         Positioned(left: 48 * scale, top: 185 * scale,
           width: 294 * scale, height: 300 * scale,
-          child: Image.asset('assets/branding/logo.png', fit: BoxFit.contain)),
+          child: AnimatedLogoIntro(
+            ready: s.ready,
+            reduceMotion: s.reduceMotion,
+            arabic: s.arabic,
+            // Owner's static logo remains the fallback if loading outlasts
+            // the intro (tap-skip / 2.5s cap), so the panel is never empty.
+            fallback: Image.asset('assets/branding/logo.png',
+                fit: BoxFit.contain),
+          )),
         Positioned(left: 32 * scale, top: 728 * scale,
           width: 326 * scale, height: 56 * scale,
           child: Container(decoration: _splashPanel(),
@@ -993,8 +1019,12 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
         }
         if(state['free_spin_available']==true){
           final day=number(state['next_streak_day'],1);
-          return entry(s.tr('لفتك المجانية جاهزة — يوم $day من السلسلة',
-            'Free spin ready — streak day $day'),free:true);
+          return Stack(children:[
+            entry(s.tr('لفتك المجانية جاهزة — يوم $day من السلسلة',
+              'Free spin ready — streak day $day'),free:true),
+            GuideTipTrigger(session:s,context:GuideContext.wheelReady,
+              when:true,onAction:(){if(mounted)unawaited(_navigate(43));}),
+          ]);
         }
         final reset=DateTime.tryParse('${state['next_reset_at']??''}');
         if(reset==null){
@@ -1005,6 +1035,48 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
         final countdown=formatWheelCountdown(remaining);
         return entry(s.tr('اللفة المجانية القادمة بعد $countdown',
           'Next free spin in $countdown'));
+      });
+  }
+
+  /// Daily-challenge entry on home, wired to the server state
+  /// (GET daily-challenge). Read-only here: the daily screen and the
+  /// server remain the authority for starting/claiming.
+  Widget _homeDailyEntry(double scale){
+    final height=math.max(48.0,54*scale);
+    Widget entry(String status,{bool ready=false})=>HomeWheelEntry(
+      entryKey:const ValueKey('home-daily-entry'),
+      title:s.tr('تحدي اليوم','Daily Challenge'),
+      statusLabel:status,freeAvailable:ready,height:height,
+      onTap:()=>unawaited(_navigate(44)));
+    final generic=s.tr('لغز واحد لكل اللاعبين اليوم','One puzzle for everyone today');
+    if(!s.authenticated||s.offline)return entry(generic);
+    return FutureBuilder<Map<String,dynamic>>(
+      future:_queries.putIfAbsent('daily-home',
+        ()=>s.fetch('daily-home','daily-challenge',background:true)),
+      builder:(context,snapshot){
+        final state=snapshot.data;
+        if(state==null)return entry(generic);
+        if(state['enabled']!=true||state['available']!=true){
+          return entry(s.tr('غير متاح حاليًا','Not available right now'));
+        }
+        final entryState='${obj(state['entry'])['state']??''}';
+        if(entryState=='completed'){
+          return entry(obj(state['entry'])['claimable']==true
+            ?s.tr('مكافأتك جاهزة للاستلام','Your reward is ready to claim')
+            :s.tr('أكملت تحدي اليوم','Today\'s challenge completed'),
+            ready:obj(state['entry'])['claimable']==true);
+        }
+        if(entryState=='timed_out'){
+          return entry(s.tr('انتهى وقت محاولة اليوم','Today\'s attempt timed out'));
+        }
+        if(entryState=='playing'||entryState=='paused'){
+          return entry(s.tr('أكمل محاولتك المؤقّتة','Resume your timed attempt'),ready:true);
+        }
+        return Stack(children:[
+          entry(s.tr('تحدي اليوم جاهز — العب الآن','Today\'s challenge is ready'),ready:true),
+          GuideTipTrigger(session:s,context:GuideContext.dailyChallenge,
+            when:true,onAction:(){if(mounted)unawaited(_navigate(44));}),
+        ]);
       });
   }
 
@@ -1021,6 +1093,21 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
       final data=s.authenticated
         ?(snapshot.data??s.cached('collections')):<String,dynamic>{};
       return Column(children:[
+        // Guide: a claimable mission is worth one quiet tip a day.
+        // Shares the footer badge's cached 'missions' query, so this
+        // adds no extra request.
+        if(s.authenticated&&!s.offline)
+          FutureBuilder<Map<String,dynamic>>(
+            future:_queries.putIfAbsent('missions',
+              ()=>s.fetch('missions','missions')),
+            builder:(context,snapshot){
+              final data=snapshot.data??s.cached('missions');
+              final claimable=arr(data['missions']).map(obj)
+                .any((m)=>m['eligible']==true && m['claimed']!=true);
+              return GuideTipTrigger(session:s,
+                context:GuideContext.missionClaimable,when:claimable,
+                onAction:(){if(mounted)unawaited(_navigate(8));});
+            }),
         Padding(padding:EdgeInsets.symmetric(horizontal:12*scale),child:_homeHeader(scale)),
         SizedBox(height:math.max(17,22*scale),
           child:_recentActivityTicker(scale)),
@@ -1073,7 +1160,11 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
         ),
         SizedBox(height:6*scale),
         Padding(padding:EdgeInsets.symmetric(horizontal:12*scale),
-          child:_homeWheelEntry(scale)),
+          child:Row(children:[
+            Expanded(child:_homeWheelEntry(scale)),
+            SizedBox(width:8*scale),
+            Expanded(child:_homeDailyEntry(scale)),
+          ])),
         SizedBox(height:2*scale),
         _homeWorldStrip(ids,data,scale),
         if(s.offline)Padding(padding:EdgeInsets.only(bottom:2*scale),
@@ -2062,10 +2153,12 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
     final practice=_pinnedPracticeMode??=s.practiceMode;
     if(level==null)return PQEmpty(text:s.tr('المرحلة غير متاحة','Level unavailable'));
     final challengeId=widget.extra['challenge']?.toString();
+    final daily=widget.extra['daily_challenge']==true;
     final gameplay = PuzzleGameplay(key:_gameplayKey,level:level,session:s,
       challengeId:challengeId,challengeMode:widget.extra['challenge_mode']?.toString(),
+      dailyChallenge:daily,
       setupRemainingMs:widget.extra['setup_remaining_ms'] is int?widget.extra['setup_remaining_ms'] as int:null,
-      practice:challengeId==null&&practice,offlineTicket:widget.extra['offline']==true&&!practice,
+      practice:challengeId==null&&!daily&&practice,offlineTicket:widget.extra['offline']==true&&!practice&&!daily,
       onExit:()=>Navigator.pop(context),
       onLocalCompleted: () {
         if (mounted) setState(() => _completionPending = true);
@@ -2073,14 +2166,15 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
       onCompleted: (response) {
         if (!mounted) return;
         unawaited(s.refreshPlayer().catchError((Object _) {}));
-        if(challengeId==null&&!practice && response['state']=='completed'){
+        if(challengeId==null&&!daily&&!practice && response['state']=='completed'){
           unawaited(MetaAppEvents.levelCompleted(
             worldId:level.worldId,levelCode:level.code,
             stars:number(response['rating'])));
         }
         Navigator.of(context).pushReplacement(MaterialPageRoute(builder: (_) =>
-          ScreenPage(session: s, id: challengeId==null?7:42,
-            extra:challengeId==null?{'level':level.id,'result':response}:
+          ScreenPage(session: s, id: daily?44:(challengeId==null?7:42),
+            extra:daily?const <String,dynamic>{}:
+              challengeId==null?{'level':level.id,'result':response}:
               {'challenge':challengeId})));
       },
     );
@@ -2123,6 +2217,9 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
   Widget _completionView(LevelSpec? level, Map<String, dynamic> result, {bool pending = false, bool practice=false}) {
     final rating = number(result['rating']).clamp(0, 3);
     return Stack(fit: StackFit.expand, children: [
+      // Guide celebrates a real (non-pending) win; policy caps repeat
+      // celebrations so grinding stages never becomes nagging.
+      if(!pending)GuideTipTrigger(session:s,context:GuideContext.win,when:true),
       Image.asset('assets/images/celebrate.png', fit: BoxFit.cover, excludeFromSemantics: true),
       Column(children: [
         // Scale the entire result card to the available viewport. No vertical
@@ -2429,6 +2526,23 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
                     Text(s.tr('عجلة الحظ اليومية','Daily Wheel'),
                       style:Theme.of(context).textTheme.titleMedium),
                     Text(s.tr('لفة مجانية كل يوم وسلسلة جوائز متنامية','One free spin a day, growing streak prizes'),
+                      style:const TextStyle(fontSize:11)),
+                  ])),
+                const Icon(Icons.chevron_left_rounded,color:PQColors.gold),
+              ]))),
+          ),
+          const SizedBox(height:5),
+          Material(color:Colors.transparent,
+            borderRadius:BorderRadius.circular(14),clipBehavior:Clip.antiAlias,
+            child:InkWell(onTap:()=>_navigate(44),
+              child:_previewPanel(minHeight:68,child:Row(children:[
+                const Icon(Icons.emoji_events_rounded,size:43,color:PQColors.gold),
+                const SizedBox(width:10),
+                Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,
+                  mainAxisSize:MainAxisSize.min,children:[
+                    Text(s.tr('تحدي اليوم','Daily Challenge'),
+                      style:Theme.of(context).textTheme.titleMedium),
+                    Text(s.tr('لغز واحد لكل اللاعبين وترتيب يومي','One puzzle for everyone, daily ranking'),
                       style:const TextStyle(fontSize:11)),
                   ])),
                 const Icon(Icons.chevron_left_rounded,color:PQColors.gold),
@@ -2885,6 +2999,11 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
       subtitle:Text(s.tr('يخفف المؤثرات الحية لتوفير الأداء والبطارية',
         'Thins life effects to save performance and battery')),
       onChanged:s.setLowEndMode)),
+    PQCard(child:SwitchListTile(value:s.guideEnabled,
+      title:Text(s.tr('المرشد نور','Guide character (Noor)')),
+      subtitle:Text(s.tr('نصائح واحتفالات خفيفة من بومة القرية، دون إزعاج',
+        'Gentle tips and celebrations from the village owl')),
+      onChanged:s.setGuideEnabled)),
     PQAction(label:s.tr('تسجيل الخروج','Log Out'),outlined:true,onPressed:()=>_perform(s.logout,next:18)),
   ]));
   Widget _menuItem(IconData icon,int target,String label)=>PQCard(child:ListTile(
