@@ -17,6 +17,7 @@ import '../widgets/flying_puzzle_loader.dart';
 import '../widgets/arena_voice_panel.dart';
 import '../core/models.dart';
 import '../core/offline_journal.dart';
+import '../core/piece_sync_policy.dart';
 import '../core/session.dart';
 import '../core/theme.dart';
 import 'puzzle_board.dart';
@@ -129,6 +130,96 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
   bool _checkingExpiry=false,_pollingServerClock=false;
   DateTime _lastServerClockPoll=DateTime.fromMillisecondsSinceEpoch(0);
   DateTime _lastSaveRetry=DateTime.fromMillisecondsSinceEpoch(0);
+  // Piece-sync scheduling (wave 2): _pendingSave means "events are queued
+  // locally", NOT "sync failed". Failures retry silently with backoff; the
+  // manual button appears only per PieceSyncPolicy.showManualRetry.
+  static const PieceSyncPolicy _syncPolicy=PieceSyncPolicy();
+  final math.Random _syncJitter=math.Random();
+  Timer? _syncTimer;
+  DateTime? _syncFirstQueuedAt,_syncFirstFailureAt,_syncNextRetryAt;
+  int _syncFailures=0;
+  bool _syncAttemptInFlight=false;
+  PieceSyncFailureKind? _syncLastFailureKind;
+  bool get _showManualPieceRetry=>_syncPolicy.showManualRetry(
+    hasPendingEvents:_pendingSave&&!_offlineTicket&&!_practice,
+    consecutiveFailures:_syncFailures,
+    failureStreakAge:_syncFirstFailureAt==null?null
+      :DateTime.now().difference(_syncFirstFailureAt!),
+    confirmedOffline:widget.session.offline,
+    lastFailureKind:_syncLastFailureKind);
+  bool get _showManualResultRetry=>_syncPending&&_syncPolicy.showManualRetry(
+    hasPendingEvents:true,consecutiveFailures:_syncFailures,
+    failureStreakAge:_syncFirstFailureAt==null?null
+      :DateTime.now().difference(_syncFirstFailureAt!),
+    confirmedOffline:widget.session.offline,
+    lastFailureKind:_syncLastFailureKind);
+  void _resetSyncFailures(){
+    _syncFailures=0;_syncFirstFailureAt=null;_syncNextRetryAt=null;
+    _syncLastFailureKind=null;
+  }
+  /// Coalesced scheduling: bursts of placements become one request.
+  /// [immediate] is for completion/manual retry/recovery.
+  void _schedulePieceSync({bool immediate=false}){
+    if(_practice||_finished||_exiting||!mounted)return;
+    if(!immediate&&(_syncLastFailureKind==PieceSyncFailureKind.auth||
+        _syncLastFailureKind==PieceSyncFailureKind.permanent))return;
+    if(_offlineTicket){
+      if(!_localComplete)return;
+      final due=_syncNextRetryAt;
+      var delay=immediate?Duration.zero:PieceSyncPolicy.coalesceDelay;
+      if(!immediate&&due!=null&&DateTime.now().isBefore(due)){
+        delay=due.difference(DateTime.now());
+      }
+      _syncTimer?.cancel();
+      _syncTimer=Timer(delay,
+        (){if(mounted&&!_finished)unawaited(retryCompletion());});
+      return;
+    }
+    if(!_pendingSave)return;
+    _syncFirstQueuedAt??=DateTime.now();
+    final queuedAge=DateTime.now().difference(_syncFirstQueuedAt!);
+    final due=_syncNextRetryAt;
+    Duration delay;
+    if(immediate){
+      delay=Duration.zero;
+    }else if(due!=null&&DateTime.now().isBefore(due)){
+      delay=due.difference(DateTime.now());
+    }else if(queuedAge>=PieceSyncPolicy.coalesceMaxWait){
+      delay=Duration.zero;
+    }else{
+      delay=PieceSyncPolicy.coalesceDelay;
+    }
+    _syncTimer?.cancel();
+    _syncTimer=Timer(delay,(){
+      if(!mounted||_finished||_exiting||_paused||_submitting)return;
+      unawaited(_retryPendingSave());
+    });
+  }
+  void _noteSyncFailure(Object error){
+    final status=error is ApiException?error.status:0;
+    final code=error is ApiException?'${error.payload['error']??error.message}':null;
+    final kind=_syncPolicy.classify(status:status,code:code);
+    _syncLastFailureKind=kind;
+    if(kind==PieceSyncFailureKind.deferred){
+      // Paused/challenge/clock state: queued events stay valid. Do not
+      // count toward the manual-retry streak; resume/recovery reschedules.
+      _syncNextRetryAt=DateTime.now().add(const Duration(seconds:5));
+      return;
+    }
+    if(kind==PieceSyncFailureKind.auth){
+      // Same credentials cannot succeed; recovery/reauth reschedules.
+      _syncNextRetryAt=null;
+      return;
+    }
+    _syncFailures++;
+    _syncFirstFailureAt??=DateTime.now();
+    final retryAfter=error is ApiException
+      ?_syncPolicy.retryAfterSeconds(error.payload['retry_after']):null;
+    final delay=_syncPolicy.retryDelay(consecutiveFailures:_syncFailures,
+      jitter:_syncJitter.nextDouble(),retryAfterSeconds:retryAfter);
+    _syncNextRetryAt=DateTime.now().add(delay);
+    _lastSaveRetry=DateTime.now();
+  }
   final Stopwatch _stopwatch=Stopwatch();
   bool get _challenge=>widget.challengeId!=null;
   late final String? _attemptBearer=widget.session.api.token;
@@ -306,6 +397,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
     if(_gameForeground&&!_finished&&_lifecyclePaused&&_paused&&!_watchingAd&&!_rewardActionBusy)unawaited(_resume());
     if(!_practice && !_finished && (_pendingSave||_syncPending)){
       // Gameplay owns live journals; replay here, not concurrently in Session.
+      _syncNextRetryAt=null;
       unawaited(retryCompletion());
     }
   }
@@ -316,7 +408,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
     if(_attemptId!=null)widget.session.unregisterGameplayAttempt(_attemptId!);
     WidgetsBinding.instance.removeObserver(this);
     _clearDragReturn(repaint:false);_dragSource=null;
-    _ticker?.cancel();_liveTimer?.cancel();_boardFlashTimer?.cancel();_lobbyDeadlineTimer?.cancel();_lobbyClock?.cancel();_lobbySeconds.dispose();
+    _ticker?.cancel();_liveTimer?.cancel();_boardFlashTimer?.cancel();_lobbyDeadlineTimer?.cancel();_lobbyClock?.cancel();_syncTimer?.cancel();_lobbySeconds.dispose();
     _stopwatch.stop();_hudRemaining.dispose();_content.dispose();_trayScroll.dispose();
     final oldBoard=_board;
     if(oldBoard!=null)WidgetsBinding.instance.addPostFrameCallback((_)=>oldBoard.releaseTextures());
@@ -653,15 +745,17 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
     _ticker=Timer.periodic(const Duration(milliseconds:300),(_){
       if(!mounted||!_gameForeground||!_sameAttemptAccount||_finished||_paused||_waitingLiveStart)return;
       if(_localComplete){
-        if(_pendingSave&&!_submitting&&!_placing&&!widget.session.offline&&DateTime.now().difference(_lastSaveRetry)>=const Duration(seconds:3)){
-          _lastSaveRetry=DateTime.now();unawaited(_retryPendingSave());
+        if(_pendingSave&&!_submitting&&(_syncNextRetryAt==null||!DateTime.now().isBefore(_syncNextRetryAt!))){
+          unawaited(_retryPendingSave());
         }
         return;
       }
       if(_clockUnverified||_remaining==0){unawaited(_resolveClockExpiry());}
       else{
         _hudRemaining.value=_remaining;
-        if(_pendingSave&&!_submitting&&!_placing&&!widget.session.offline&&
+        // Safety net only; _schedulePieceSync owns normal timing/backoff.
+        if(_pendingSave&&!_submitting&&!_paused&&
+            (_syncNextRetryAt==null||!DateTime.now().isBefore(_syncNextRetryAt!))&&
             DateTime.now().difference(_lastSaveRetry)>=const Duration(seconds:3)){
           _lastSaveRetry=DateTime.now();unawaited(_retryPendingSave());
         }
@@ -827,15 +921,35 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
     sha256.convert(utf8.encode(jsonEncode(events))).toString();
 
   Future<void> _retryPendingSave() async {
-    if (!_sameAttemptAccount || !_gameForeground || _offlineTicket || _practice || _submitting || _placing || _journal==null || _attemptId==null ||
+    // Never send while paused: the server rightly rejects placement sync
+    // for a paused attempt (409 attempt_not_playing), which used to surface
+    // as a spurious manual-retry button. Resume reschedules silently.
+    // _placing is deliberately not a guard: the batch is an immutable copy
+    // and journal writes are serialized, so sync must not starve behind
+    // continuous placement.
+    if (!_sameAttemptAccount || !_gameForeground || _offlineTicket || _practice || _submitting || _syncAttemptInFlight || _paused || _journal==null || _attemptId==null ||
         _journal!.events.isEmpty || _finished || !mounted || _exiting) {return;}
+    // Set before any await: the recovery listener and the ticker can both
+    // re-enter while the offline probe below is in flight.
+    _syncAttemptInFlight=true;
+    if(widget.session.offline){
+      // The offline flag may be stale; one recovery probe, then sync only
+      // if the session actually recovered. Events stay queued either way.
+      final recovered=await widget.session.recoverOnline();
+      if(!recovered||widget.session.offline||!mounted||_finished||_exiting||_paused){
+        _noteSyncFailure(const ApiException(0,'Connection unavailable'));
+        if(mounted)setState(()=>_pendingSave=true);
+        _syncAttemptInFlight=false;
+        _schedulePieceSync();
+        return;
+      }
+    }
     final journal=_journal!;
     final id=_attemptId!;
     setState(()=>_submitting=true);
     try {
       while(mounted&&!_finished&&!_exiting&&identical(journal,_journal)&&journal.events.isNotEmpty){
-        // Wait for local durable reservation before sending an immutable batch.
-        if(_placing||!_gameForeground||!_sameAttemptAccount)break;
+        if(_paused||!_gameForeground||!_sameAttemptAccount)break;
         final batch=journal.events.take(100).map((event)=>Map<String,dynamic>.of(event)).toList();
         await journal.persist();
         if(!mounted||_exiting||!_sameAttemptAccount||!_gameForeground)return;
@@ -845,13 +959,32 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
         if(!mounted||!identical(journal,_journal)||id!=_attemptId)return;
         await _handleServerEvents(result);
         final acknowledged=arr(result['placed_piece_ids']).map((x)=>'$x').toSet();
-        if(!batch.any((e)=>acknowledged.contains('${e['piece_id']}'))||result['clock_expired']==true||result['state']=='timed_out')break;
+        if(result['clock_expired']==true||result['state']=='timed_out'){
+          // Deferred, not a sync failure: events remain queued until the
+          // clock is extended/resolved; never show manual piece retry.
+          _syncLastFailureKind=PieceSyncFailureKind.deferred;
+          _syncNextRetryAt=DateTime.now().add(const Duration(seconds:5));
+          break;
+        }
+        if(!batch.any((e)=>acknowledged.contains('${e['piece_id']}')))break;
+        _resetSyncFailures();
+        _syncFirstQueuedAt=journal.events.isEmpty?null:DateTime.now();
       }
     } catch (error) {
-      widget.session.reportTransportError(error);
+      _noteSyncFailure(error);
+      unawaited(widget.session.reportTransportError(error));
       if (mounted) setState(()=>_pendingSave=true);
     } finally {
+      _syncAttemptInFlight=false;
       if (mounted) setState(()=>_submitting=false);
+      // Leftover events (placed mid-flight or a failed attempt) always get
+      // a silent next attempt; nobody waits for a tap. Deferred/auth/
+      // permanent states reschedule on resume, recovery, or manual tap
+      // (the ticker safety net still covers deferred during play).
+      if(mounted&&!_finished&&!_exiting&&_pendingSave&&!_paused&&
+          _syncLastFailureKind!=PieceSyncFailureKind.deferred){
+        _schedulePieceSync();
+      }
     }
   }
   Future<void> _handleServerEvents(Map<String,dynamic> result) async {
@@ -866,7 +999,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
     if(journal==null||id==null)return;
     await journal.acknowledgePieces(acknowledged);
     if(!mounted||_exiting||!_sameAttemptAccount||!identical(journal,_journal)||id!=_attemptId||_finished)return;
-    _pendingSave=journal.events.isNotEmpty;
+    if(mounted)setState(()=>_pendingSave=journal.events.isNotEmpty);
     if (result['state']=='completed') {
       _stopwatch.stop();_finished=true;
       await journal.discardAfterServerConfirmation();
@@ -1213,6 +1346,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
     _lifecyclePaused=false;
     _stopwatch.start();
     if(mounted)setState(()=>_paused=false);
+    if(_pendingSave)_schedulePieceSync(immediate:true);
   }
   @override
   void didChangeAppLifecycleState(AppLifecycleState state){
@@ -1244,7 +1378,9 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
       // No speculative submission while offline or backgrounded. The
       // persisted proof is retried only after authenticated recovery.
       if(widget.session.offline||!_gameForeground){
-        setState(()=>_syncPending=true);return;
+        setState(()=>_syncPending=true);
+        if(_gameForeground)_schedulePieceSync();
+        return;
       }
       final events=journal.events.map((event)=>Map<String,dynamic>.of(event)).toList();
       final result=await widget.session.api.post('attempts/$id/offline/sync',{
@@ -1252,14 +1388,21 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
       });
       if(!current())return;
       if(result['state']!='completed')throw StateError('Offline result not verified');
+      _resetSyncFailures();
       _finished=true;_syncPending=false;
       await journal.discardAfterServerConfirmation();
       final prefs=await SharedPreferences.getInstance();
       if(prefs.getString(_activeStorageKey)==id)await prefs.remove(_activeStorageKey);
       await prefs.remove('pq.attempt_snapshot.$id');
       if(current())widget.onCompleted(result);
-    }catch(e){if(!current())return;widget.session.reportTransportError(e);setState(()=>_syncPending=true);_showError(
-      widget.session.tr('النتيجة تنتظر تحقق الخادم؛ لن تُمنح مكافأة الآن.','Result pending server verification; no reward has been granted.'));
+    }catch(e){if(!current())return;_noteSyncFailure(e);
+      unawaited(widget.session.reportTransportError(e));
+      setState(()=>_syncPending=true);
+      // Silent auto-retry first; only bother the player once the manual
+      // retry affordance itself becomes visible.
+      _schedulePieceSync();
+      if(_showManualResultRetry)_showError(
+        widget.session.tr('النتيجة تنتظر تحقق الخادم؛ لن تُمنح مكافأة الآن.','Result pending server verification; no reward has been granted.'));
     }
   }
   Future<void> _acceptPiece(PuzzlePieceSpec piece, Offset local, double boardWidth,
@@ -1317,7 +1460,12 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
     }finally{
       if(mounted){
         setState(()=>_placing=false);
-        if(!_practice&&!_offlineTicket&&!_finished)unawaited(_retryPendingSave());
+        // Optimistic placement already happened above; sync is coalesced
+        // in the background and never blocks the next piece. The final
+        // piece syncs immediately so completion is not delayed.
+        if(!_practice&&!_offlineTicket&&!_finished){
+          _schedulePieceSync(immediate:_localComplete);
+        }
       }
     }
   }
@@ -1378,6 +1526,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
       _checkingExpiry=false;_pollingServerClock=false;_clockUnverified=false;_lastExpiryCheck=null;
       _lastServerClockPoll=DateTime.fromMillisecondsSinceEpoch(0);
       _finished=false;_paused=false;_exiting=false;_localComplete=false;_syncPending=false;_pendingSave=false;
+      _syncTimer?.cancel();_syncFirstQueuedAt=null;_resetSyncFailures();
       _practice=false;
     });
     await _initialize();
@@ -1857,11 +2006,13 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
         IconButton(tooltip: s.tr('القطع التالية', 'Next pieces'),
           onPressed: () => _moveTray(1), icon: const Icon(Icons.chevron_right_rounded, size: 32)),
       ]))),
-      if(_pendingSave && !_offlineTicket)Padding(padding:const EdgeInsets.symmetric(horizontal:14),child:PQActionLocal(
-        label:widget.session.tr('إعادة محاولة حفظ القطع','Retry Piece Sync'),onPressed:_retryPendingSave)),
+      if(_showManualPieceRetry)Padding(padding:const EdgeInsets.symmetric(horizontal:14),child:PQActionLocal(
+        label:widget.session.tr('إعادة محاولة حفظ القطع','Retry Piece Sync'),
+        onPressed:(){_syncNextRetryAt=null;unawaited(_retryPendingSave());})),
       if(_clockUnverified)Padding(padding:const EdgeInsets.symmetric(horizontal:14),child:Text(s.tr('جارٍ التحقق من وقت المحاولة من السيرفر.','Verifying attempt time with the server.'),textAlign:TextAlign.center,style:const TextStyle(color:PQColors.gold))),
-      if(_syncPending)Padding(padding:const EdgeInsets.symmetric(horizontal:14),child:PQActionLocal(
-        label:widget.session.tr('إعادة محاولة مزامنة النتيجة','Retry Result Sync'),onPressed:retryCompletion)),
+      if(_showManualResultRetry)Padding(padding:const EdgeInsets.symmetric(horizontal:14),child:PQActionLocal(
+        label:widget.session.tr('إعادة محاولة مزامنة النتيجة','Retry Result Sync'),
+        onPressed:(){_syncNextRetryAt=null;unawaited(retryCompletion());})),
       if(!_challenge)Padding(padding:const EdgeInsets.fromLTRB(8,4,8,5),child:Row(children:[
         Expanded(child:_gameTool(label:s.tr('تلميح','Hint'),
           key:const ValueKey('game-tool-hint'),

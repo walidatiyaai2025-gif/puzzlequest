@@ -291,6 +291,17 @@ final class Game {
         DB::table('attempts')->where('id',$id)->update(['state'=>$state,'elapsed_ms'=>$elapsed,'active_since'=>$active,'updated_at'=>now()]);return $this->view($uid,$id);
     }
     public function eventBatch(int $uid,string $id,array $events): array {
+        // Idempotent dedupe-ack (wave 2): a retry whose pieces are already
+        // placed (e.g. the completing response was lost, or the attempt was
+        // paused/completed after the original write) returns the
+        // authoritative view instead of 409 attempt_not_playing. This is a
+        // pure read: no placement, progress, or wallet write can occur, and
+        // any not-yet-placed piece still goes through the state checks.
+        $existing=$this->owned($uid,$id);
+        $alreadyPlaced=Json::read($existing->placed);
+        if($events && !array_diff(array_column($events,'piece_id'),$alreadyPlaced)){
+            return $this->view($uid,$id);
+        }
         $challengeId=DB::table('friend_challenge_runs')->where('attempt_id',$id)->where('user_id',$uid)->value('challenge_id');
         if($challengeId){
             $challenge=DB::table('friend_challenges')->where('id',$challengeId)->lockForUpdate()->first();
