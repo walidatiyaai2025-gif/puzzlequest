@@ -148,12 +148,12 @@ final class Rewards {
             $expr=DB::connection()->getDriverName()==='mysql'
                 ? "COALESCE(CAST(JSON_EXTRACT(delta,'$.coins') AS SIGNED),0)"
                 : "COALESCE(CAST(json_extract(delta,'$.coins') AS INTEGER),0)";
-            $earn="reference NOT LIKE 'mission:%' AND reference <> 'initial' AND $expr > 0";
+            $earn="`reference` NOT LIKE 'mission:%' AND `reference` <> 'initial' AND $expr > 0";
             $ledger=DB::table('ledger')->where('user_id',$uid)
                 ->where('created_at','>=',$since)
                 ->selectRaw("SUM(CASE WHEN $earn THEN $expr ELSE 0 END) AS weekly_coins")
                 ->selectRaw("SUM(CASE WHEN created_at >= ? AND $earn THEN $expr ELSE 0 END) AS daily_coins",[$cycles['daily']])
-                ->selectRaw("SUM(CASE WHEN reference LIKE 'building:%' THEN 1 ELSE 0 END) AS weekly_upgrades")
+                ->selectRaw("SUM(CASE WHEN `reference` LIKE 'building:%' THEN 1 ELSE 0 END) AS weekly_upgrades")
                 ->selectRaw("SUM(CASE WHEN created_at >= ? AND reference LIKE 'building:%' THEN 1 ELSE 0 END) AS daily_upgrades",[$cycles['daily']])
                 ->first();
         }

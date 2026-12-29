@@ -2487,7 +2487,7 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
   String? _missionTypeLabel(dynamic type)=>switch(type){
     'coins_earned'=>s.tr('اجمع عملات من اللعب والمكافآت','Earn coins from play and rewards'),
     'building_upgrades'=>s.tr('طوّر مباني القرية','Upgrade village buildings'),
-    'wheel_spins'=>s.tr('أدر عجلة الحظ','Spin the lucky wheel'),
+    'wheel_spins'=>s.tr('لفّ عجلة الحظ مرة واحدة اليوم','Spin the lucky wheel once today'),
     'successful_attempts'=>s.tr('أكمل مراحل بنجاح','Complete levels successfully'),
     'unique_correct_piece_placements'=>s.tr('ضع قطعًا في أماكنها الصحيحة','Place pieces correctly'),
     'successful_attempt_without_any_used_assistance'=>
