@@ -5,9 +5,9 @@ use App\Services\{Identity,Rewards};
 use App\Support\Json;
 use Database\Seeders\DatabaseSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
-use Symfony\Component\HttpKernel\Exception\HttpException;
 use Tests\TestCase;
 
 /**
@@ -122,8 +122,10 @@ final class MissionTypesTest extends TestCase {
         try {
             app(Rewards::class)->mission($uid,'daily_coin_collector');
             $this->fail('Second claim in the same cycle must be rejected');
-        } catch (HttpException $e) {
-            $this->assertSame(409,$e->getStatusCode());
+        } catch (HttpResponseException $e) {
+            // Json::fail() aborts with a JSON response, which Laravel wraps
+            // in HttpResponseException (not Symfony's HttpException).
+            $this->assertSame(409,$e->getResponse()->getStatusCode());
         }
         $this->assertSame(1,DB::table('claims')->where('user_id',$uid)
             ->where('type','mission')
