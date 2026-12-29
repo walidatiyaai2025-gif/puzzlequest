@@ -79,8 +79,9 @@ void main() {
         .first;
     expect(titleOpacity.opacity, 1);
     await tester.tap(find.byKey(const ValueKey('animated-logo-intro')));
-    await tester.pump();
-    await tester.pump();
+    // Reduced-motion fade is Duration.zero; advance the fake clock so
+    // the zero-duration fade timer actually fires.
+    await tester.pump(const Duration(milliseconds: 50));
     expect(find.byKey(const ValueKey('logo-fallback')), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
