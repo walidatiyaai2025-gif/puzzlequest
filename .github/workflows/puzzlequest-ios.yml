@@ -31,6 +31,8 @@ jobs:
         run: |
           flutter config --no-enable-swift-package-manager
           sed -i '' 's/DEVELOPMENT_TEAM = "";/DEVELOPMENT_TEAM = 392C4UMAJT;/g; s/CODE_SIGN_STYLE = Automatic;/CODE_SIGN_STYLE = Manual;/g' ios/Runner.xcodeproj/project.pbxproj
+          printf '\nPROVISIONING_PROFILE_SPECIFIER = PuzzleQuest AppStore\nCODE_SIGN_IDENTITY = Apple Distribution\n' >> ios/Flutter/Release.xcconfig
+          security cms -D -i /tmp/profile.mobileprovision > /tmp/profile.plist && /usr/libexec/PlistBuddy -c 'Print :Name' -c 'Print :TeamIdentifier:0' -c 'Print :Entitlements:application-identifier' -c 'Print :Entitlements:aps-environment' /tmp/profile.plist || true
           flutter pub get
           /usr/libexec/PlistBuddy -c "Add :ITSAppUsesNonExemptEncryption bool false" ios/Runner/Info.plist || true
           flutter build ipa --release --export-options-plist=ios/ExportOptions.plist
