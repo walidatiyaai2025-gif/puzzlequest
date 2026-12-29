@@ -282,26 +282,7 @@ jobs:
         run: python3 tool/generate_audio.py
 
       - name: Flutter test suite
-        run: |
-          set +e
-          timeout 300 flutter test --timeout 60s -r expanded > /tmp/flutter-test-out.txt 2>&1; rc=$?
-          cat /tmp/flutter-test-out.txt
-          if [ $rc -ne 0 ]; then
-            echo "::error title=flutter-test-suite::rc=$rc $(grep -ac '\[E\]' /tmp/flutter-test-out.txt) failing tests"
-            grep -aE 'EXCEPTION|Expected:|Actual:|finder|Test failed|overflow|was thrown' /tmp/flutter-test-out.txt | head -4 | while IFS= read -r line; do
-              esc=$(printf '%s' "$line" | sed 's/%/%25/g; s/\r/%0D/g')
-              echo "::error title=flutter-test-exception::$esc"
-            done
-            grep -aE '\[E\]' /tmp/flutter-test-out.txt | head -3 | while IFS= read -r line; do
-              esc=$(printf '%s' "$line" | sed 's/%/%25/g; s/\r/%0D/g')
-              echo "::error title=flutter-test-detail::$esc"
-            done
-            grep -aE '^[0-9]+:[0-9]+ \+' /tmp/flutter-test-out.txt | tail -2 | while IFS= read -r line; do
-              esc=$(printf '%s' "$line" | sed 's/%/%25/g; s/\r/%0D/g')
-              echo "::error title=flutter-test-tail::$esc"
-            done
-          fi
-          exit $rc
+        run: flutter test --timeout 60s -r expanded
       - name: Additional signed-build mode checks
         run: |
           flutter test --timeout 60s -r expanded test/puzzle_clock_sync_test.dart
