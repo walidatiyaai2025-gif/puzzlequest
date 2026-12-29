@@ -281,6 +281,101 @@ jobs:
         # audio_service_test requires them bundled.
         run: python3 tool/generate_audio.py
 
+      - name: Diagnose life_effects test
+        continue-on-error: true
+        run: |
+          set +e
+          timeout 180 flutter test --timeout 60s -r expanded test/life_effects_test.dart > /tmp/diag-out.txt 2>&1; rc=$?
+          cat /tmp/diag-out.txt
+          if [ $rc -ne 0 ]; then
+            echo "::error title=diag-life_effects::rc=$rc"
+            grep -aE 'EXCEPTION|Expected:|Actual:|Test failed|still pending|overflow|was thrown|Bad state|Timeout|Timer' /tmp/diag-out.txt | head -7 | while IFS= read -r line; do
+              esc=$(printf '%s' "$line" | sed 's/%/%25/g; s/\r/%0D/g')
+              echo "::error title=diag-life_effects-detail::$esc"
+            done
+            grep -aE '\[E\]' /tmp/diag-out.txt | head -2 | while IFS= read -r line; do
+              esc=$(printf '%s' "$line" | sed 's/%/%25/g; s/\r/%0D/g')
+              echo "::error title=diag-life_effects-failed::$esc"
+            done
+          fi
+          exit $rc
+
+      - name: Diagnose screen_coverage test
+        continue-on-error: true
+        run: |
+          set +e
+          timeout 180 flutter test --timeout 60s -r expanded test/screen_coverage_test.dart > /tmp/diag-out.txt 2>&1; rc=$?
+          cat /tmp/diag-out.txt
+          if [ $rc -ne 0 ]; then
+            echo "::error title=diag-screen_coverage::rc=$rc"
+            grep -aE 'EXCEPTION|Expected:|Actual:|Test failed|still pending|overflow|was thrown|Bad state|Timeout|Timer' /tmp/diag-out.txt | head -7 | while IFS= read -r line; do
+              esc=$(printf '%s' "$line" | sed 's/%/%25/g; s/\r/%0D/g')
+              echo "::error title=diag-screen_coverage-detail::$esc"
+            done
+            grep -aE '\[E\]' /tmp/diag-out.txt | head -2 | while IFS= read -r line; do
+              esc=$(printf '%s' "$line" | sed 's/%/%25/g; s/\r/%0D/g')
+              echo "::error title=diag-screen_coverage-failed::$esc"
+            done
+          fi
+          exit $rc
+
+      - name: Diagnose game_footer_routes test
+        continue-on-error: true
+        run: |
+          set +e
+          timeout 180 flutter test --timeout 60s -r expanded test/game_footer_routes_test.dart > /tmp/diag-out.txt 2>&1; rc=$?
+          cat /tmp/diag-out.txt
+          if [ $rc -ne 0 ]; then
+            echo "::error title=diag-game_footer_routes::rc=$rc"
+            grep -aE 'EXCEPTION|Expected:|Actual:|Test failed|still pending|overflow|was thrown|Bad state|Timeout|Timer' /tmp/diag-out.txt | head -7 | while IFS= read -r line; do
+              esc=$(printf '%s' "$line" | sed 's/%/%25/g; s/\r/%0D/g')
+              echo "::error title=diag-game_footer_routes-detail::$esc"
+            done
+            grep -aE '\[E\]' /tmp/diag-out.txt | head -2 | while IFS= read -r line; do
+              esc=$(printf '%s' "$line" | sed 's/%/%25/g; s/\r/%0D/g')
+              echo "::error title=diag-game_footer_routes-failed::$esc"
+            done
+          fi
+          exit $rc
+
+      - name: Diagnose first_launch_push_permission test
+        continue-on-error: true
+        run: |
+          set +e
+          timeout 180 flutter test --timeout 60s -r expanded test/first_launch_push_permission_test.dart > /tmp/diag-out.txt 2>&1; rc=$?
+          cat /tmp/diag-out.txt
+          if [ $rc -ne 0 ]; then
+            echo "::error title=diag-first_launch_push_permission::rc=$rc"
+            grep -aE 'EXCEPTION|Expected:|Actual:|Test failed|still pending|overflow|was thrown|Bad state|Timeout|Timer' /tmp/diag-out.txt | head -7 | while IFS= read -r line; do
+              esc=$(printf '%s' "$line" | sed 's/%/%25/g; s/\r/%0D/g')
+              echo "::error title=diag-first_launch_push_permission-detail::$esc"
+            done
+            grep -aE '\[E\]' /tmp/diag-out.txt | head -2 | while IFS= read -r line; do
+              esc=$(printf '%s' "$line" | sed 's/%/%25/g; s/\r/%0D/g')
+              echo "::error title=diag-first_launch_push_permission-failed::$esc"
+            done
+          fi
+          exit $rc
+
+      - name: Diagnose guide_character test
+        continue-on-error: true
+        run: |
+          set +e
+          timeout 180 flutter test --timeout 60s -r expanded test/guide_character_test.dart > /tmp/diag-out.txt 2>&1; rc=$?
+          cat /tmp/diag-out.txt
+          if [ $rc -ne 0 ]; then
+            echo "::error title=diag-guide_character::rc=$rc"
+            grep -aE 'EXCEPTION|Expected:|Actual:|Test failed|still pending|overflow|was thrown|Bad state|Timeout|Timer' /tmp/diag-out.txt | head -7 | while IFS= read -r line; do
+              esc=$(printf '%s' "$line" | sed 's/%/%25/g; s/\r/%0D/g')
+              echo "::error title=diag-guide_character-detail::$esc"
+            done
+            grep -aE '\[E\]' /tmp/diag-out.txt | head -2 | while IFS= read -r line; do
+              esc=$(printf '%s' "$line" | sed 's/%/%25/g; s/\r/%0D/g')
+              echo "::error title=diag-guide_character-failed::$esc"
+            done
+          fi
+          exit $rc
+
       - name: Flutter test suite
         run: |
           set +e
