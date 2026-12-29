@@ -276,7 +276,22 @@ jobs:
         run: flutter analyze --no-fatal-infos
 
       - name: Flutter test suite
-        run: flutter test --timeout 60s -r expanded
+        run: |
+          set -u
+          # Diagnostic bisect for the >15m suite hang: the 60s per-test
+          # timeout does not interrupt it, so run the test files added
+          # since the last green Flutter job individually under a hard
+          # wall-clock timeout and name the hanging file in an annotation.
+          for f in test/animated_logo_intro_test.dart test/audio_service_test.dart test/daily_challenge_test.dart test/design_polish_test.dart test/gameplay_analytics_test.dart test/guide_character_test.dart test/ios_readiness_contract_test.dart test/life_effects_test.dart test/partial_progress_test.dart test/piece_sync_policy_test.dart test/smart_tray_test.dart; do
+            echo "RUNNING $f"
+            timeout 90 flutter test --timeout 60s -r expanded "$f" || { rc=$?; echo "::error title=flutter-test-hang-or-fail::$f rc=$rc"; exit 1; }
+          done
+          mapfile -t rest < <(ls test/*_test.dart | grep -v -E 'test/(animated_logo_intro|audio_service|daily_challenge|design_polish|gameplay_analytics|guide_character|ios_readiness_contract|life_effects|partial_progress|piece_sync_policy|smart_tray)_test.dart')
+          for ((i=0; i<${#rest[@]}; i+=6)); do
+            chunk=("${rest[@]:i:6}")
+            echo "RUNNING CHUNK ${chunk[*]}"
+            timeout 240 flutter test --timeout 60s -r expanded "${chunk[@]}" || { rc=$?; echo "::error title=flutter-test-hang-or-fail::${chunk[*]} rc=$rc"; exit 1; }
+          done
 
       - name: Additional signed-build mode checks
         run: |
