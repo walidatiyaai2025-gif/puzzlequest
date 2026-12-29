@@ -14,6 +14,55 @@ final class Game {
     public static function skipAdTarget(int $pieces): int {
         return $pieces<=16?16:($pieces<=32?30:50);
     }
+    /** Owner-tunable repeat-completion award; settings row wins over env/config. */
+    public function repeatCompletionCoins(): int {
+        $value=app(Settings::class)->get('repeat_completion_coins',
+            config('puzzlequest.repeat_completion_coins',50));
+        return is_int($value)&&$value>=0&&$value<=100000?$value:50;
+    }
+    public function firstCompletionCoins(): int {
+        $value=config('puzzlequest.first_completion_coins',500);
+        return is_int($value)&&$value>=0&&$value<=100000?$value:500;
+    }
+    /** The attempt's actual server-credited completion award, read from the
+     * wallet ledger (never from the client or current config), or null when
+     * this attempt earned nothing (challenge, pre-feature repeat, knob = 0).
+     * This is the base amount a double_reward SSV grant may mirror. */
+    public static function completionAward(int $uid,string $attemptId,string $levelId): ?array {
+        $first=DB::table('ledger')->where('user_id',$uid)
+            ->where('reference','first:'.$levelId)->first();
+        if($first&&(Json::read($first->metadata)['attempt_id']??null)===$attemptId){
+            $coins=(int)(Json::read($first->delta)['coins']??0);
+            return $coins>0?['coins'=>$coins,'kind'=>'first',
+                'reference'=>'first:'.$levelId]:null;
+        }
+        $repeat=DB::table('ledger')->where('user_id',$uid)
+            ->where('reference','repeat:'.$attemptId)->first();
+        if($repeat&&(Json::read($repeat->metadata)['attempt_id']??null)===$attemptId){
+            $coins=(int)(Json::read($repeat->delta)['coins']??0);
+            return $coins>0?['coins'=>$coins,'kind'=>'repeat',
+                'reference'=>'repeat:'.$attemptId]:null;
+        }
+        return null;
+    }
+    /** Credit first-completion coins once per level, repeat coins once per
+     * attempt. Wallet references make every retry idempotent. */
+    private function awardCompletionCoins(int $uid,string $attemptId,string $levelId): void {
+        if(self::completionAward($uid,$attemptId,$levelId))return;
+        $firstExists=DB::table('ledger')->where('user_id',$uid)
+            ->where('reference','first:'.$levelId)->exists();
+        if($firstExists){
+            $coins=$this->repeatCompletionCoins();
+            if($coins>0)$this->wallet->change($uid,'repeat:'.$attemptId,
+                ['coins'=>$coins],
+                ['attempt_id'=>$attemptId,'level_id'=>$levelId,
+                 'reward'=>'repeat_completion']);
+            return;
+        }
+        $coins=$this->firstCompletionCoins();
+        if($coins>0)$this->wallet->change($uid,'first:'.$levelId,
+            ['coins'=>$coins],['attempt_id'=>$attemptId]);
+    }
     public function effectiveLimitMs(object $a,array $snapshot): int {
         $extensions=DB::table('reward_requests')->where('attempt_id',$a->id)
             ->where('type','extra_time')->where('state','granted')->count();
@@ -37,7 +86,7 @@ final class Game {
             'completed_at'=>now(),'updated_at'=>now()]);
         DB::table('ad_sessions')->where('user_id',$uid)->increment('completions');
         $this->recordProgress($uid,$a->level_id,1,$elapsed);
-        $this->wallet->change($uid,'first:'.$a->level_id,['coins'=>500],['attempt_id'=>$id]);
+        $this->awardCompletionCoins($uid,$id,$a->level_id);
         $this->awardBadges($uid);
     }
     public function unlocked(int $uid,object $level): bool {
@@ -200,21 +249,28 @@ final class Game {
     public function elapsed(object $a): int { return (int)$a->elapsed_ms+($a->active_since?(int)max(0,CarbonImmutable::parse($a->active_since)->diffInMilliseconds(now())):0); }
     public function view(int $uid,string $id): array {
         $a=$this->owned($uid,$id);$v=Json::read($a->snapshot);$elapsed=$this->elapsed($a);
-        $coins=0;$bonusClaimed=false;
+        $coins=0;$bonusClaimed=false;$doubleClaimed=false;$doubleCoins=0;
         $arenaRun=DB::table('friend_challenge_runs')->where('attempt_id',$id)->first();
         $granted=DB::table('reward_requests')->where('attempt_id',$id)
-            ->where('state','granted')->whereIn('type',['extra_time','skip_level','shuffle','bonus_coins'])
+            ->where('state','granted')->whereIn('type',['extra_time','skip_level','shuffle','bonus_coins','double_reward'])
             ->selectRaw('type, COUNT(*) as total')->groupBy('type')->pluck('total','type');
         $extensionAds=(int)($granted['extra_time']??0);
         $skipAds=(int)($granted['skip_level']??0);
         $shuffleAds=(int)($granted['shuffle']??0);
         $limitMs=self::standardTimeLimit((int)$v['piece_count'])*1000+30000*$extensionAds;
         if($a->state==='completed'){
-            $first=DB::table('ledger')->where('user_id',$uid)->where('reference','first:'.$a->level_id)->first();
-            $coins=$first&&(Json::read($first->metadata)['attempt_id']??null)===$id?500:0;
+            $award=self::completionAward($uid,$id,$a->level_id);
+            $coins=$award['coins']??0;
             $bonusClaimed=(int)($granted['bonus_coins']??0)>0;
+            // Derived flag: a granted SSV request or its wallet ledger entry.
+            // No attempts column, so no migration can drift from the ledger.
+            $doubleClaimed=(int)($granted['double_reward']??0)>0
+                ||DB::table('ledger')->where('user_id',$uid)
+                    ->where('reference','double:'.$id)->exists();
+            if($coins>0&&!$bonusClaimed&&!$doubleClaimed&&!$a->offline&&!$arenaRun)
+                $doubleCoins=$coins;
         }
-        return ['id'=>$a->id,'level_id'=>$a->level_id,'revision_id'=>$a->revision_id,'state'=>($a->state==='playing'&&$elapsed>=$limitMs)?'timed_out':$a->state,'offline'=>(bool)$a->offline,'placed_piece_ids'=>Json::read($a->placed),'elapsed_ms'=>$elapsed,'remaining_ms'=>max(0,$limitMs-$elapsed),'time_limit_ms'=>$limitMs,'extra_time_ads'=>$extensionAds,'skip_ads_verified'=>$skipAds,'skip_ads_required'=>self::skipAdTarget((int)$v['piece_count']),'shuffle_ads_verified'=>$shuffleAds,'shuffle_free_available'=>(int)$a->shuffles_used===0,'shuffle_ads_available'=>(int)$a->shuffles_used===0?0:max(0,$shuffleAds-(int)$a->shuffles_used+1),'hints_used'=>$a->hints_used,'shuffles_used'=>$a->shuffles_used,'full_image_uses'=>$a->full_images_used,'rating'=>$a->rating,'score'=>$a->score,'coins_awarded'=>$coins,'bonus_coins_claimed'=>$bonusClaimed,'rank_verified'=>(bool)$a->rank_verified,'ticket_expires_at'=>$a->ticket_expires_at,'wallet'=>$this->wallet->balance($uid),
+        return ['id'=>$a->id,'level_id'=>$a->level_id,'revision_id'=>$a->revision_id,'state'=>($a->state==='playing'&&$elapsed>=$limitMs)?'timed_out':$a->state,'offline'=>(bool)$a->offline,'placed_piece_ids'=>Json::read($a->placed),'elapsed_ms'=>$elapsed,'remaining_ms'=>max(0,$limitMs-$elapsed),'time_limit_ms'=>$limitMs,'extra_time_ads'=>$extensionAds,'skip_ads_verified'=>$skipAds,'skip_ads_required'=>self::skipAdTarget((int)$v['piece_count']),'shuffle_ads_verified'=>$shuffleAds,'shuffle_free_available'=>(int)$a->shuffles_used===0,'shuffle_ads_available'=>(int)$a->shuffles_used===0?0:max(0,$shuffleAds-(int)$a->shuffles_used+1),'hints_used'=>$a->hints_used,'shuffles_used'=>$a->shuffles_used,'full_image_uses'=>$a->full_images_used,'rating'=>$a->rating,'score'=>$a->score,'coins_awarded'=>$coins,'bonus_coins_claimed'=>$bonusClaimed,'double_reward_claimed'=>$doubleClaimed,'double_reward_coins'=>$doubleCoins,'rank_verified'=>(bool)$a->rank_verified,'ticket_expires_at'=>$a->ticket_expires_at,'wallet'=>$this->wallet->balance($uid),
             'challenge_id'=>$arenaRun?->challenge_id,'challenge_mode'=>$arenaRun
                 ?DB::table('friend_challenges')->where('id',$arenaRun->challenge_id)->value('mode'):null];
     }
@@ -305,7 +361,7 @@ final class Game {
         }
         DB::table('ad_sessions')->where('user_id',$uid)->increment('completions');
         $this->recordProgress($uid,$a->level_id,$rating,$elapsed);
-        $this->wallet->change($uid,'first:'.$a->level_id,['coins'=>500],['attempt_id'=>$id]);
+        $this->awardCompletionCoins($uid,$id,$a->level_id);
         $this->awardBadges($uid);
     }
     /** An absent-row SELECT FOR UPDATE takes an InnoDB gap lock; independent

@@ -34,19 +34,28 @@ import '../widgets/world_image_reveal.dart';
 import '../game/gameplay.dart';
 import 'player_wallet_screen.dart';
 import 'friends_arena_screen.dart';
+import 'wheel_screen.dart';
 import '../core/content.dart';
 import '../core/studio_artwork.dart';
 import 'dart:typed_data';
 
-/// Keep a first-clear bonus visible when AdMob has no fill or consent is pending.
-/// The actual ad is still gated by the publisher policy and Google SSV.
+/// Offer the x2 rewarded doubling only for a server-credited base award
+/// (500 first completion / 50 repeat by default) that has not already been
+/// doubled or bonused, and only while ads are allowed for this player.
+/// Ad-free/suppressed players get rewardedEnabled=false or no unit from the
+/// same ad-config path, so the button stays hidden for them. The grant
+/// itself is server-authoritative via Google SSV; this is visibility only.
 @visibleForTesting
-bool shouldOfferStageBonus(Map<String,dynamic> result,{
+bool shouldOfferDoubleReward(Map<String,dynamic> result,{
   required bool alreadyClaimed,
   required bool authenticated,
   required bool offline,
+  required bool adsAllowed,
 }) => number(result['coins_awarded'])>0 && !alreadyClaimed &&
-  result['bonus_coins_claimed']!=true && authenticated && !offline;
+  result['bonus_coins_claimed']!=true &&
+  result['double_reward_claimed']!=true &&
+  result['double_reward_coins']!=0 &&
+  authenticated && !offline && adsAllowed;
 
 const _screenTitles=<int, List<String>>{
   1:['شاشة البداية','Splash'],2:['قريتي','My Village'],3:['العوالم','Worlds'],
@@ -69,6 +78,7 @@ const _screenTitles=<int, List<String>>{
   38:['الإعلان غير متاح','Ad Unavailable'],39:['حالات النظام','System States'],
   40:['خيارات الخصوصية','Privacy Consent'],
   41:['محفظتي','My Wallet'],42:['تحدي الأصدقاء','Friends Arena'],
+  43:['عجلة الحظ اليومية','Daily Wheel'],
 };
 
 /// Ordered CMS levels only: never skip a locked or unpublished stage.
@@ -95,59 +105,60 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
   final Set<String> _offlineAdPreparing={};
   bool _preparingNavigation=false;
   bool _completionPending = false;
-  bool _bonusCoinsClaimed = false;
-  String? _pendingBonusRewardId;
-  String? _pendingBonusAttemptId;
-  bool _bonusAutoChecking=false;
+  bool _doubleRewardClaimed = false;
+  String? _pendingDoubleRewardId;
+  String? _pendingDoubleAttemptId;
+  bool _doubleAutoChecking=false;
 
-  Future<void> _recoverBonusAutomatically() async {
+  Future<void> _recoverDoubleAutomatically() async {
     if(!mounted || id!=7 || !s.authenticated||!s.foreground||!(ModalRoute.of(context)?.isCurrent??true))return;
     final bearer=s.api.token;
     final attempt='${obj(widget.extra['result'])['id']??''}';
-    if(attempt.isEmpty || _bonusCoinsClaimed)return;
+    if(attempt.isEmpty || _doubleRewardClaimed)return;
     try{
       final saved=await RewardedAdsService(s).pendingRewardId(
-        attemptId:attempt,kind:'bonus_coins');
-      if(saved!=null&&mounted&&s.api.token==bearer&&s.foreground&&(ModalRoute.of(context)?.isCurrent??true))_trackBonusVerification(attempt,saved);
+        attemptId:attempt,kind:'double_reward');
+      if(saved!=null&&mounted&&s.api.token==bearer&&s.foreground&&(ModalRoute.of(context)?.isCurrent??true))_trackDoubleVerification(attempt,saved);
     }catch(_){/* Return to result later; the proof is stored locally. */}
   }
 
-  void _trackBonusVerification(String attempt,String rewardId){
+  void _trackDoubleVerification(String attempt,String rewardId){
     if(!mounted)return;
-    if(_pendingBonusAttemptId!=attempt || _pendingBonusRewardId!=rewardId){
+    if(_pendingDoubleAttemptId!=attempt || _pendingDoubleRewardId!=rewardId){
       setState((){
-        _pendingBonusAttemptId=attempt;
-        _pendingBonusRewardId=rewardId;
+        _pendingDoubleAttemptId=attempt;
+        _pendingDoubleRewardId=rewardId;
       });
     }
-    if(_bonusAutoChecking)return;
-    _bonusAutoChecking=true;
-    unawaited(_verifyBonusAutomatically(attempt,rewardId));
+    if(_doubleAutoChecking)return;
+    _doubleAutoChecking=true;
+    unawaited(_verifyDoubleAutomatically(attempt,rewardId));
   }
 
-  Future<void> _verifyBonusAutomatically(String attempt,String rewardId) async {
+  Future<void> _verifyDoubleAutomatically(String attempt,String rewardId) async {
     final bearer=s.api.token;
     try{
       final status=await RewardedAdsService(s).waitForGrant(
-        attemptId:attempt,kind:'bonus_coins',requestId:rewardId,
+        attemptId:attempt,kind:'double_reward',requestId:rewardId,
         isActive:()=>mounted&&id==7&&s.foreground&&s.api.token==bearer&&
-          (ModalRoute.of(context)?.isCurrent??true)&&_pendingBonusRewardId==rewardId);
-      if(!mounted||s.api.token!=bearer||!s.foreground||!(ModalRoute.of(context)?.isCurrent??true)||_pendingBonusRewardId!=rewardId)return;
+          (ModalRoute.of(context)?.isCurrent??true)&&_pendingDoubleRewardId==rewardId);
+      if(!mounted||s.api.token!=bearer||!s.foreground||!(ModalRoute.of(context)?.isCurrent??true)||_pendingDoubleRewardId!=rewardId)return;
       if(status['confirmed']==true){
         setState((){
-          _bonusCoinsClaimed=true;
-          _pendingBonusRewardId=null;
-          _pendingBonusAttemptId=null;
+          _doubleRewardClaimed=true;
+          _pendingDoubleRewardId=null;
+          _pendingDoubleAttemptId=null;
         });
-        _successNotice(s.tr('تمت إضافة 500 عملة تلقائيًا بعد تحقق Google.',
-          '500 coins credited automatically after Google verification.'));
+        final base=number(obj(widget.extra['result'])['coins_awarded']);
+        _successNotice(s.tr('تمت مضاعفة مكافأتك ×2: أُضيفت $base عملة بعد تحقق Google.',
+          'Reward doubled x2: $base coins credited after Google verification.'));
       }else if(status['ad_not_completed']==true){
         setState((){
-          _pendingBonusRewardId=null;
-          _pendingBonusAttemptId=null;
+          _pendingDoubleRewardId=null;
+          _pendingDoubleAttemptId=null;
         });
       }
-    }finally{_bonusAutoChecking=false;}
+    }finally{_doubleAutoChecking=false;}
   }
 
   @override void didChangeAppLifecycleState(AppLifecycleState state){
@@ -156,7 +167,7 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
       setState((){if(_otpWait==0)_resendAvailableAt=null;});
     }
     if(state==AppLifecycleState.resumed && id==7){
-      unawaited(_recoverBonusAutomatically());
+      unawaited(_recoverDoubleAutomatically());
     }
   }
   LevelSpec? _pinnedGameplayLevel;
@@ -164,6 +175,7 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
   int _levelPage = 0;
   int _tutorialStep = 0;
   bool _showEvents = false;
+  bool _showWeeklyMissions = false;
   bool _showBadges = false;
   String _leaderboardScope='global';
   bool _badgeGlow=false,_marqueeLeft=false;
@@ -246,7 +258,7 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
       _recentPublicVerified=null;
       _recentPublicEvent={};
       _offlineTasks.clear();_offlineTaskBusy.clear();_offlineAdPreparing.clear();
-      _pendingBonusAttemptId=null;_pendingBonusRewardId=null;_bonusCoinsClaimed=false;
+      _pendingDoubleAttemptId=null;_pendingDoubleRewardId=null;_doubleRewardClaimed=false;
       _consentLoaded=false;_supportAttachment=null;
       _nameField.clear();_emailField.clear();_passwordField.clear();_confirmPasswordField.clear();
       _codeField.clear();_titleField.clear();_descriptionField.clear();
@@ -364,8 +376,12 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
           return s.tr('إعلان المكافأة غير متاح من السيرفر حاليًا.',
               'Rewarded ads are not enabled on the server right now.');
         case 'bonus_already_claimed':
-          return s.tr('تم إضافة مكافأة هذه المرحلة بالفعل.',
-              'This stage bonus has already been credited.');
+        case 'double_reward_already_claimed':
+          return s.tr('تمت مضاعفة مكافأة هذه المرحلة بالفعل.',
+              'This stage reward has already been doubled.');
+        case 'double_reward_not_eligible':
+          return s.tr('لا توجد مكافأة قابلة للمضاعفة لهذه المحاولة.',
+              'No doublable reward for this attempt.');
         case 'bonus_only_for_first_completion':
           return s.tr('مكافأة المضاعفة متاحة لأول إكمال للمرحلة فقط.',
               'The bonus is only available for the first completion.');
@@ -574,6 +590,7 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
       session:s,initialFriendCode:widget.extra['friend_code']?.toString(),
       onPlay:(challengeId,levelId,mode)=>unawaited(_openArenaAttempt(challengeId,levelId,mode)),
       onSelectStage:(level)=>showFriendChallengePicker(context,s,level));
+    case 43:return WheelScreen(session:s);
     default:return PQEmpty(text:_title());
   }}
   bool _openingArenaAttempt=false;
@@ -2032,39 +2049,37 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
                 _resultStat('stars_three', '$rating / 3', s.tr('التقييم', 'Rating')),
                 _resultStat('puzzle_piece', s.tr('الصورة', 'Picture'), s.tr('المجموعة', 'Collection')),
               ]),
-              if(shouldOfferStageBonus(result,
-                  alreadyClaimed:_bonusCoinsClaimed,
-                  authenticated:s.authenticated,offline:s.offline))
+              if(shouldOfferDoubleReward(result,
+                  alreadyClaimed:_doubleRewardClaimed,
+                  authenticated:s.authenticated,offline:s.offline,
+                  adsAllowed:PuzzleAdPolicy.instance.rewardedEnabled &&
+                      PuzzleAdPolicy.instance.unit('rewarded')!=null))
                 Padding(padding:const EdgeInsets.only(top:14),
                   child:PQAction(
-                    label:_pendingBonusAttemptId=='${result['id']??''}' &&
-                          _pendingBonusRewardId!=null
-                      ? s.tr('جارٍ التحقق تلقائيًا من المكافأة', 'Reward confirmation running automatically')
-                      : (PuzzleAdPolicy.instance.rewardedEnabled &&
-                          PuzzleAdPolicy.instance.unit('rewarded')!=null
-                          ? s.tr('ضاعف عملات المرحلة بإعلان اختياري (+500)',
-                              'Double stage coins with an optional ad (+500)')
-                          : s.tr('مضاعفة العملات: تحقق من توفر الإعلان',
-                              'Double coins: check ad availability')),
+                    label:_pendingDoubleAttemptId=='${result['id']??''}' &&
+                          _pendingDoubleRewardId!=null
+                      ? s.tr('جارٍ التحقق تلقائيًا من المضاعفة', 'Doubling confirmation running automatically')
+                      : s.tr('ضاعف مكافأتك ×2 بإعلان اختياري (+${number(result['coins_awarded'])})',
+                          'Double your reward x2 with an optional ad (+${number(result['coins_awarded'])})'),
                     onPressed:()=>_perform(()async{
                       final attempt='${result['id']??''}';
                       if(attempt.isEmpty)return;
                       // A player who already watched the ad can check the
                       // signed server result without paying another impression.
-                      if(_pendingBonusAttemptId==attempt &&
-                         _pendingBonusRewardId!=null){
-                        _trackBonusVerification(attempt,_pendingBonusRewardId!);
+                      if(_pendingDoubleAttemptId==attempt &&
+                         _pendingDoubleRewardId!=null){
+                        _trackDoubleVerification(attempt,_pendingDoubleRewardId!);
                         return; // Automatic SSV checks, no extra advertisement.
                       }
                       final watched=await RewardedAdsService(s).showRewarded(
-                        attemptId:attempt,kind:'bonus_coins');
+                        attemptId:attempt,kind:'double_reward');
                       if(watched['ad_not_completed']==true){
                         _notice(s.tr('لم يصل إشعار إكمال الإعلان من Google. حاول عرض الإعلان مرة أخرى.',
                                      'No ad-completion signal was received. You may try again.'));
                         return;
                       }
                       if(watched['verification_pending']==true){
-                        _trackBonusVerification(
+                        _trackDoubleVerification(
                           attempt,'${watched['reward_request_id']}');
                         return; // Grant will update the result UI automatically.
                       }
@@ -2079,12 +2094,12 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
                         return;
                       }
                       if(mounted)setState((){
-                        _bonusCoinsClaimed=true;
-                        _pendingBonusRewardId=null;
-                        _pendingBonusAttemptId=null;
+                        _doubleRewardClaimed=true;
+                        _pendingDoubleRewardId=null;
+                        _pendingDoubleAttemptId=null;
                       });
-                      _successNotice(s.tr('تم اعتماد المكافأة بعد تحقق Google.',
-                                   'Bonus confirmed by Google SSV.'));
+                      _successNotice(s.tr('تمت مضاعفة مكافأتك ×2 بعد تحقق Google.',
+                                   'Reward doubled x2 after Google SSV.'));
                     }),
                   )),
             ],
@@ -2207,11 +2222,20 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
   }
   Widget _missions()=>_data('missions',(data){
     final missions=arr(data['missions']).map(obj).toList();
-    final entries=_showEvents?const <Map<String,dynamic>>[]:missions;
+    // Daily/weekly tabs filter the server-owned list by period; a payload
+    // without a period (older server) is treated as daily so it stays visible.
+    final period=_showWeeklyMissions?'weekly':'daily';
+    final entries=_showEvents?const <Map<String,dynamic>>[]
+      :missions.where((m)=>(m['period']??'daily')==period).toList();
     return Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
       Padding(padding:const EdgeInsets.fromLTRB(12,6,12,6),
         child:_designTabs(s.tr('المهام','Missions'),s.tr('الأحداث','Events'),
           _showEvents,(value)=>setState(()=>_showEvents=value))),
+      if(!_showEvents)
+        Padding(padding:const EdgeInsets.fromLTRB(12,0,12,6),
+          child:_designTabs(s.tr('يومية','Daily'),s.tr('أسبوعية','Weekly'),
+            _showWeeklyMissions,
+            (value)=>setState(()=>_showWeeklyMissions=value))),
       Expanded(child:ListView(
         key:const ValueKey('missions-single-scroll-list'),
         padding:const EdgeInsets.fromLTRB(12,6,12,12),
@@ -2221,8 +2245,11 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
               child:_previewPanel(minHeight:85,child:Text(
                 _showEvents?s.tr('لا توجد فعاليات متاحة حاليًا',
                     'No events are available right now.')
-                :s.tr('لا توجد مهام منشورة حاليًا.',
-                    'No missions are published right now.'),
+                :_showWeeklyMissions
+                  ?s.tr('لا توجد مهام أسبوعية حاليًا.',
+                      'No weekly missions right now.')
+                  :s.tr('لا توجد مهام يومية حاليًا.',
+                      'No daily missions right now.'),
                 textAlign:TextAlign.center))),
           for(final entry in entries)_missionCard(entry),
           const SizedBox(height:5),
@@ -2237,6 +2264,23 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
                     Text(s.tr('المكافأة اليومية','Daily Reward'),
                       style:Theme.of(context).textTheme.titleMedium),
                     Text(s.tr('عرض تقويم المكافآت','View reward calendar'),
+                      style:const TextStyle(fontSize:11)),
+                  ])),
+                const Icon(Icons.chevron_left_rounded,color:PQColors.gold),
+              ]))),
+          ),
+          const SizedBox(height:5),
+          Material(color:Colors.transparent,
+            borderRadius:BorderRadius.circular(14),clipBehavior:Clip.antiAlias,
+            child:InkWell(onTap:()=>_navigate(43),
+              child:_previewPanel(minHeight:68,child:Row(children:[
+                const Icon(Icons.casino_rounded,size:43,color:PQColors.gold),
+                const SizedBox(width:10),
+                Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,
+                  mainAxisSize:MainAxisSize.min,children:[
+                    Text(s.tr('عجلة الحظ اليومية','Daily Wheel'),
+                      style:Theme.of(context).textTheme.titleMedium),
+                    Text(s.tr('لفة مجانية كل يوم وسلسلة جوائز متنامية','One free spin a day, growing streak prizes'),
                       style:const TextStyle(fontSize:11)),
                   ])),
                 const Icon(Icons.chevron_left_rounded,color:PQColors.gold),
@@ -2261,6 +2305,10 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
           mainAxisSize:MainAxisSize.min,children:[
           Text(title,maxLines:2,overflow:TextOverflow.ellipsis,
             style:const TextStyle(fontWeight:FontWeight.bold,fontSize:13)),
+          if(_missionTypeLabel(mission['type'])!=null)
+            Text(_missionTypeLabel(mission['type'])!,
+              maxLines:1,overflow:TextOverflow.ellipsis,
+              style:const TextStyle(fontSize:11,color:PQColors.muted)),
           const SizedBox(height:7),
           _designProgress(progress,goal),
           const SizedBox(height:3),
@@ -2287,6 +2335,17 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
         ]),
       ])));
   }
+
+  String? _missionTypeLabel(dynamic type)=>switch(type){
+    'coins_earned'=>s.tr('اجمع عملات من اللعب والمكافآت','Earn coins from play and rewards'),
+    'building_upgrades'=>s.tr('طوّر مباني القرية','Upgrade village buildings'),
+    'wheel_spins'=>s.tr('أدر عجلة الحظ','Spin the lucky wheel'),
+    'successful_attempts'=>s.tr('أكمل مراحل بنجاح','Complete levels successfully'),
+    'unique_correct_piece_placements'=>s.tr('ضع قطعًا في أماكنها الصحيحة','Place pieces correctly'),
+    'successful_attempt_without_any_used_assistance'=>
+      s.tr('أكمل مرحلة دون أي مساعدة','Finish a level without assistance'),
+    _=>null,
+  };
 
   Widget _designTabs(String first, String second, bool secondSelected, ValueChanged<bool> onSelect) =>
     Container(decoration: BoxDecoration(color: PQColors.surface, borderRadius: BorderRadius.circular(24)),
@@ -2851,7 +2910,7 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
     _registerVisibleTasks();
     if(widget.id==7){
       WidgetsBinding.instance.addPostFrameCallback((_){
-        unawaited(_recoverBonusAutomatically());
+        unawaited(_recoverDoubleAutomatically());
       });
     }
     if(widget.id==2){

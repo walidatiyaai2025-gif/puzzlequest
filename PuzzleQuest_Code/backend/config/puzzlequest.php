@@ -12,6 +12,12 @@ $config = [
     'delete_enabled' => env('ACCOUNT_DELETION_ENABLED', false),
     'enforce_tls' => env('ENFORCE_HTTPS', true),
     'token_days' => 30,
+    // Owner economy knobs (2026-12-29 decision): first completion 500 coins,
+    // every repeat completion 50 coins, each doublable once via rewarded SSV.
+    // A `repeat_completion_coins` row in the settings table overrides the env
+    // default at runtime; already-credited awards never change retroactively.
+    'first_completion_coins' => (int) env('FIRST_COMPLETION_COINS', 500),
+    'repeat_completion_coins' => (int) env('REPEAT_COMPLETION_COINS', 50),
     'support_email' => 'info@50sols.com',
  ];
 // The installed checkpoint is authoritative, even when a PHP worker has an

@@ -142,6 +142,7 @@ class _PlayerWalletScreenState extends State<PlayerWalletScreen> {
     if(value.startsWith('ad:'))return s.tr('مكافأة إعلان مؤكدة','Verified ad reward');
     if(value.startsWith('first:'))return s.tr('إكمال مرحلة لأول مرة','First completion');
     if(value.startsWith('daily:'))return s.tr('مكافأة يومية','Daily reward');
+    if(value.startsWith('wheel:'))return s.tr('عجلة الحظ اليومية','Daily wheel');
     if(value.startsWith('mission:'))return s.tr('مكافأة مهمة','Mission reward');
     if(value.startsWith('purchase:'))return s.tr('شراء من المتجر','Shop purchase');
     if(value.startsWith('chest:'))return s.tr('صندوق المكافأة','Reward chest');
@@ -375,7 +376,7 @@ class _PlayerWalletScreenState extends State<PlayerWalletScreen> {
               _title(s.tr('حركات المكافآت','Reward transactions')),
               for(final entry in history.where((e){
                 final reference='${e['reference']??''}';
-                return ['ad:','first:','daily:','mission:','chest:']
+                return ['ad:','first:','daily:','mission:','chest:','wheel:']
                     .any((prefix)=>reference.startsWith(prefix));
               }))_transaction(entry),
               if(_nextPage!=null)OutlinedButton.icon(

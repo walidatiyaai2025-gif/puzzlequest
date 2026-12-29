@@ -1,11 +1,11 @@
 <?php
 namespace App\Http\Controllers;
-use App\Services\{Game,Rewards,Identity,Ads};
+use App\Services\{Game,Rewards,Identity,Ads,Wheel};
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\{Cache,DB};
 use App\Support\Json;
 final class GameController extends Controller {
-    public function __construct(private Game $game,private Rewards $rewards,private Identity $identity,private Ads $ads){}
+    public function __construct(private Game $game,private Rewards $rewards,private Identity $identity,private Ads $ads,private Wheel $wheel){}
     private function uid(Request $r): int {$u=$r->attributes->get('player');$this->identity->eligible($u);return $u->id;}
     public function catalog(Request $r){
         // The mobile world map is published CMS data; never cache a user's
@@ -55,6 +55,8 @@ final class GameController extends Controller {
     public function purchase(Request $r){$d=$r->validate(['offer_id'=>'required|string|max:50']);return response()->json($this->rewards->shop($this->uid($r),$d['offer_id'],$r->attributes->get('operation_key')));}
     public function daily(Request $r){return response()->json($this->rewards->daily($this->uid($r)));}
     public function dailyClaim(Request $r){return response()->json($this->rewards->daily($this->uid($r),true));}
+    public function wheel(Request $r){return response()->json($this->wheel->state($this->uid($r)))->header('Cache-Control','private, no-store, max-age=0');}
+    public function wheelSpin(Request $r){return response()->json($this->wheel->spinFree($this->uid($r)));}
     public function missions(Request $r){return response()->json(['missions'=>$this->rewards->missionProjection($this->uid($r)),'events'=>[]]);}
     public function claimMission(Request $r,string $id){return response()->json($this->rewards->mission($this->uid($r),$id));}
     public function chest(Request $r){return response()->json($this->rewards->chest($this->uid($r)));}
@@ -239,10 +241,4 @@ final class GameController extends Controller {
     }
     public function upgrade(Request $r,string $id){$d=$r->validate(['expected_stage'=>'required|integer|between:0,4']);return response()->json($this->rewards->upgrade($this->uid($r),$id,$d['expected_stage']));}
     public function leaderboard(Request $r){return response()->json($this->game->leaderboard($this->uid($r)));}
-    public function requestAd(Request $r){$d=$r->validate(['attempt_id'=>'required|uuid','type'=>'required|in:hint,full_image,bonus_coins,offline_download,extra_time,skip_level,shuffle','platform'=>'sometimes|in:android,ios']);return response()->json($this->ads->request($this->uid($r),$d['attempt_id'],$d['type'],$d['platform']??'android'),201);}
-    public function adStatus(Request $r,string $id){$v=DB::table('reward_requests')->where('id',$id)->where('user_id',$this->uid($r))->first(['id','attempt_id','type','state','expires_at']);abort_unless($v,404);return response()->json(['request'=>$v,'entitlements'=>DB::table('preview_entitlements')->where('attempt_id',$v->attempt_id)->where('user_id',$this->uid($r))->get()]);}
-    public function ssv(Request $r){return response()->json($this->ads->verifyCallback($r->server('QUERY_STRING','')));}
-    public function activatePreview(Request $r,string $id){$d=$r->validate(['entitlement_id'=>'nullable|uuid']);return response()->json($this->ads->activate($this->uid($r),$id,$d['entitlement_id']??null,$r->attributes->get('operation_key')));}
-    public function previewTick(Request $r,string $id){$d=$r->validate(['visible_elapsed_ms'=>'required|integer|min:0','action'=>'required|in:tick,pause,close']);return response()->json($this->ads->previewTick($this->uid($r),$id,$d['visible_elapsed_ms'],$d['action']));}
-    public function interstitial(Request $r){$d=$r->validate(['attempt_id'=>'required|uuid']);return response()->json($this->ads->interstitial($this->uid($r),$d['attempt_id']));}
-}
+    public function requestAd(Request $r){$d=$r->validate(['attempt_id'=>'required|uuid','type'=>'required|in:hint,full_image,bonus_coins,double_reward,offline_download,extra_time,skip_level,shuffle,wheel_extra_spin','platform'=>'sometimes|in:android,ios']);return response()->json($this->ads->request($this->uid($r),$d['attempt_id'],$d['type'],$d['platform']??'android'),201);}
