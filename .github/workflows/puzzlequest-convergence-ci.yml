@@ -277,7 +277,7 @@ jobs:
 
       - name: Flutter test suite
         run: |
-          set -u
+          set +e
           # Diagnostic bisect for the >15m suite hang: the 60s per-test
           # timeout does not interrupt it, so run the test files added
           # since the last green Flutter job individually under a hard
