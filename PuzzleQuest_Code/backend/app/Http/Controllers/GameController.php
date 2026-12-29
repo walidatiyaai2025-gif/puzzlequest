@@ -242,3 +242,9 @@ final class GameController extends Controller {
     public function upgrade(Request $r,string $id){$d=$r->validate(['expected_stage'=>'required|integer|between:0,4']);return response()->json($this->rewards->upgrade($this->uid($r),$id,$d['expected_stage']));}
     public function leaderboard(Request $r){return response()->json($this->game->leaderboard($this->uid($r)));}
     public function requestAd(Request $r){$d=$r->validate(['attempt_id'=>'required|uuid','type'=>'required|in:hint,full_image,bonus_coins,double_reward,offline_download,extra_time,skip_level,shuffle,wheel_extra_spin','platform'=>'sometimes|in:android,ios']);return response()->json($this->ads->request($this->uid($r),$d['attempt_id'],$d['type'],$d['platform']??'android'),201);}
+    public function adStatus(Request $r,string $id){$v=DB::table('reward_requests')->where('id',$id)->where('user_id',$this->uid($r))->first(['id','attempt_id','type','state','expires_at']);abort_unless($v,404);return response()->json(['request'=>$v,'entitlements'=>DB::table('preview_entitlements')->where('attempt_id',$v->attempt_id)->where('user_id',$this->uid($r))->get()]);}
+    public function ssv(Request $r){return response()->json($this->ads->verifyCallback($r->server('QUERY_STRING','')));}
+    public function activatePreview(Request $r,string $id){$d=$r->validate(['entitlement_id'=>'nullable|uuid']);return response()->json($this->ads->activate($this->uid($r),$id,$d['entitlement_id']??null,$r->attributes->get('operation_key')));}
+    public function previewTick(Request $r,string $id){$d=$r->validate(['visible_elapsed_ms'=>'required|integer|min:0','action'=>'required|in:tick,pause,close']);return response()->json($this->ads->previewTick($this->uid($r),$id,$d['visible_elapsed_ms'],$d['action']));}
+    public function interstitial(Request $r){$d=$r->validate(['attempt_id'=>'required|uuid']);return response()->json($this->ads->interstitial($this->uid($r),$d['attempt_id']));}
+}
