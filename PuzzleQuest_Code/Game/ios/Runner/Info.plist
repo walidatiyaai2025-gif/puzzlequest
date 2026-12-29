@@ -45,6 +45,8 @@
 	<false/>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<key>NSCameraUsageDescription</key>
+	<string>لالتقاط صورة اختيارية وإرفاقها بطلب الدعم أو استخدامها داخل اللعبة عند اختيارك. / Take an optional photo to attach to a support request or use in the game when you choose.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>للانضمام إلى المحادثة الصوتية الاختيارية مع صديق أثناء التحدي. يمكنك كتم الصوت أو المغادرة في أي وقت. / Join optional live voice with a friend during a PuzzleQuest challenge. You can mute or leave at any time.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
