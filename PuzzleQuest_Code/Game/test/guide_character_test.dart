@@ -305,7 +305,7 @@ void main() {
         (tester) async {
       await tester.pumpWidget(host());
       expect(find.byKey(const ValueKey('guide-tip-dismiss')), findsNothing);
-      await tips.maybeShow(context: GuideContext.welcome, guideEnabled: true);
+      await tester.runAsync(() => tips.maybeShow(context: GuideContext.welcome, guideEnabled: true));
       await tester.pump();
       expect(find.textContaining('أهلًا بيك'), findsOneWidget);
       expect(find.byType(GuideMascot), findsOneWidget);
@@ -322,7 +322,7 @@ void main() {
     testWidgets('English bubble mirrors to LTR', (tester) async {
       session.arabic = false;
       await tester.pumpWidget(host(rtl: false));
-      await tips.maybeShow(context: GuideContext.win, guideEnabled: true);
+      await tester.runAsync(() => tips.maybeShow(context: GuideContext.win, guideEnabled: true));
       await tester.pump();
       expect(find.textContaining('Well done'), findsOneWidget);
       final mascot = tester.getCenter(find.byType(GuideMascot));
@@ -334,11 +334,11 @@ void main() {
     testWidgets('action button navigates and dismisses', (tester) async {
       var acted = false;
       await tester.pumpWidget(host());
-      await tips.maybeShow(
+      await tester.runAsync(() => tips.maybeShow(
         context: GuideContext.wheelReady,
         guideEnabled: true,
         onAction: () => acted = true,
-      );
+      ));
       await tester.pump();
       await tester.tap(find.byKey(const ValueKey('guide-tip-action')));
       await tester.pump();
@@ -350,7 +350,7 @@ void main() {
     testWidgets('hide-guide button turns the guide off globally',
         (tester) async {
       await tester.pumpWidget(host());
-      await tips.maybeShow(context: GuideContext.win, guideEnabled: true);
+      await tester.runAsync(() => tips.maybeShow(context: GuideContext.win, guideEnabled: true));
       await tester.pump();
       expect(session.guideEnabled, isTrue);
       await tester.tap(find.byKey(const ValueKey('guide-tip-hide')));
@@ -364,7 +364,7 @@ void main() {
 
     testWidgets('auto-dismisses after its window', (tester) async {
       await tester.pumpWidget(host());
-      await tips.maybeShow(context: GuideContext.win, guideEnabled: true);
+      await tester.runAsync(() => tips.maybeShow(context: GuideContext.win, guideEnabled: true));
       await tester.pump();
       expect(find.textContaining('برافو'), findsOneWidget);
       await tester.pump(const Duration(seconds: 9));

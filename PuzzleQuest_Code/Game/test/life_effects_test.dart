@@ -5,7 +5,7 @@ import 'package:puzzlequest_game/widgets/life_effects.dart';
 
 Widget _host(Widget child, {bool disableAnimations = false}) => MaterialApp(
       home: MediaQuery(
-        data: MediaQueryData(disableAnimations: disableAnimations),
+        data: MediaQueryData(size: const Size(800, 600), disableAnimations: disableAnimations),
         child: Scaffold(body: Center(child: child)),
       ),
     );

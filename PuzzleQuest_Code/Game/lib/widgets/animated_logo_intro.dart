@@ -133,8 +133,13 @@ class _AnimatedLogoIntroState extends State<AnimatedLogoIntro>
                 final t = _noMotion ? 1.0 : _assemble.value;
                 final titleT =
                     Curves.easeOut.transform(((t - 0.45) / 0.35).clamp(0.0, 1.0));
-                return Column(
+                // Scale down as a unit in short splash panels instead of
+                // overflowing the fixed-size mark + title column.
+                return FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Column(
                   mainAxisAlignment: MainAxisAlignment.center,
+                  mainAxisSize: MainAxisSize.min,
                   children: [
                     ExcludeSemantics(
                       child: CustomPaint(
@@ -174,6 +179,7 @@ class _AnimatedLogoIntroState extends State<AnimatedLogoIntro>
                       ),
                     ),
                   ],
+                  ),
                 );
               },
             ),
