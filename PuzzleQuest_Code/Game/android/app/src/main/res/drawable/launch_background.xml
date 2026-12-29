@@ -1,6 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Native splash: flat brand background (no white flash, no stretched
+     artwork) with the existing owner launcher icon centred. The animated
+     logo takes over in Flutter (AnimatedLogoIntro). -->
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <item>
-        <bitmap android:src="@drawable/app_background" android:gravity="fill"/>
+    <item android:drawable="@color/pq_background" />
+    <item
+        android:width="144dp"
+        android:height="144dp"
+        android:gravity="center">
+        <bitmap android:src="@mipmap/ic_launcher" android:gravity="fill" />
     </item>
 </layer-list>

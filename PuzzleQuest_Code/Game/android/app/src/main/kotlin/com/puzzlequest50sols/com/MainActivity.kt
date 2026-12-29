@@ -15,6 +15,10 @@ import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
+import android.media.MediaPlayer
+import android.media.SoundPool
 import android.net.Uri
 import java.net.HttpURLConnection
 import java.net.URL
@@ -162,6 +166,158 @@ class MainActivity : FlutterActivity() {
 
     private var friendsLinkChannel: MethodChannel? = null
 
+    // ---- Wave-3 original music/SFX (puzzlequest/audio) ----
+    // First-party channel instead of a third-party audio plugin: music via
+    // MediaPlayer (looping), one-shot effects via SoundPool. Bundled WAV
+    // assets are copied once to cacheDir because Flutter assets inside the
+    // APK may be compressed and cannot always be opened by file descriptor.
+    // USAGE_GAME on the media stream: the hardware ringer/silent switch
+    // does not mute media volume on Android (platform norm for games);
+    // in-app music/SFX mutes and volumes are the player's control.
+    private var musicPlayer: MediaPlayer? = null
+    private var musicAsset: String? = null
+    private var musicVolume: Float = 0.7f
+    private var focusDuck: Float = 1.0f
+    private var soundPool: SoundPool? = null
+    private val sfxIds = HashMap<String, Int>()
+    private val sfxReady = HashSet<Int>()
+    private val sfxPending = HashMap<Int, Float>()
+    private var audioFocusRequest: AudioFocusRequest? = null
+
+    private fun cachedAssetFile(asset: String): File? {
+        // Only our bundled sounds; never an arbitrary path from Dart.
+        if (!asset.startsWith("assets/sounds/") || asset.contains("..")) return null
+        val dir = File(cacheDir, "puzzlequest_audio")
+        val file = File(dir, asset.substringAfterLast('/'))
+        if (file.isFile && file.length() > 0) return file
+        return try {
+            dir.mkdirs()
+            assets.open("flutter_assets/" + asset).use { input ->
+                val temp = File(dir, file.name + ".partial")
+                temp.outputStream().use { input.copyTo(it) }
+                if (!temp.renameTo(file)) temp.delete()
+            }
+            if (file.isFile && file.length() > 0) file else null
+        } catch (_: Exception) { null }
+    }
+
+    private fun applyMusicVolume() {
+        val v = (musicVolume * focusDuck).coerceIn(0f, 1f)
+        try { musicPlayer?.setVolume(v, v) } catch (_: Exception) {}
+    }
+
+    private fun requestAudioFocus() {
+        val manager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        val attrs = AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_GAME)
+            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build()
+        val listener = AudioManager.OnAudioFocusChangeListener { change ->
+            when (change) {
+                AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+                    focusDuck = 0.2f; applyMusicVolume()
+                }
+                AudioManager.AUDIOFOCUS_LOSS,
+                AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+                    try { musicPlayer?.pause() } catch (_: Exception) {}
+                }
+                AudioManager.AUDIOFOCUS_GAIN -> {
+                    focusDuck = 1.0f; applyMusicVolume()
+                    // Dart re-syncs on foreground/settings; only resume a
+                    // player Dart still wants audible (volume > 0).
+                    if (musicVolume > 0f) {
+                        try { musicPlayer?.start() } catch (_: Exception) {}
+                    }
+                }
+            }
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                .setAudioAttributes(attrs)
+                .setOnAudioFocusChangeListener(listener).build()
+            audioFocusRequest = request
+            manager.requestAudioFocus(request)
+        } else {
+            @Suppress("DEPRECATION")
+            manager.requestAudioFocus(listener, AudioManager.STREAM_MUSIC,
+                AudioManager.AUDIOFOCUS_GAIN)
+        }
+    }
+
+    private fun playMusic(asset: String, volume: Float, loop: Boolean): Boolean {
+        val file = cachedAssetFile(asset) ?: return false
+        musicVolume = volume.coerceIn(0f, 1f)
+        try {
+            val existing = musicPlayer
+            if (existing != null && musicAsset == asset) {
+                existing.isLooping = loop
+                applyMusicVolume()
+                if (!existing.isPlaying) existing.start() // resume position
+                return true
+            }
+            existing?.release()
+            requestAudioFocus()
+            val player = MediaPlayer()
+            player.setAudioAttributes(AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_GAME)
+                .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
+            player.setDataSource(file.path)
+            player.isLooping = loop
+            player.prepare()
+            musicPlayer = player
+            musicAsset = asset
+            applyMusicVolume()
+            player.start()
+            return true
+        } catch (_: Exception) {
+            try { musicPlayer?.release() } catch (_: Exception) {}
+            musicPlayer = null; musicAsset = null
+            return false
+        }
+    }
+
+    private fun ensureSoundPool(): SoundPool {
+        soundPool?.let { return it }
+        val pool = SoundPool.Builder().setMaxStreams(8)
+            .setAudioAttributes(AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_GAME)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build()).build()
+        pool.setOnLoadCompleteListener { _, sampleId, status ->
+            if (status == 0) {
+                sfxReady.add(sampleId)
+                sfxPending.remove(sampleId)?.let { v ->
+                    pool.play(sampleId, v, v, 1, 0, 1.0f)
+                }
+            }
+        }
+        soundPool = pool
+        return pool
+    }
+
+    private fun playSfx(asset: String, volume: Float): Boolean {
+        val v = volume.coerceIn(0f, 1f)
+        if (v <= 0f) return true
+        val pool = ensureSoundPool()
+        val id = sfxIds[asset] ?: run {
+            val file = cachedAssetFile(asset) ?: return false
+            val loaded = pool.load(file.path, 1)
+            if (loaded == 0) return false
+            sfxIds[asset] = loaded
+            loaded
+        }
+        if (sfxReady.contains(id)) pool.play(id, v, v, 1, 0, 1.0f)
+        else sfxPending[id] = v // plays as soon as the sample loads
+        return true
+    }
+
+    override fun onDestroy() {
+        try { musicPlayer?.release() } catch (_: Exception) {}
+        musicPlayer = null
+        try { soundPool?.release() } catch (_: Exception) {}
+        soundPool = null
+        super.onDestroy()
+    }
+
     private fun incomingFriendId(from: Intent?): String? {
         val uri = from?.data ?: return null
         if (uri.scheme != "puzzlequest" || uri.host != "friend") return null
@@ -186,6 +342,33 @@ class MainActivity : FlutterActivity() {
             if (call.method == "initialInvite") result.success(incomingFriendId(intent))
             else result.notImplemented()
         }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "puzzlequest/audio")
+            .setMethodCallHandler { call, result ->
+                try {
+                    when (call.method) {
+                        "playMusic" -> result.success(playMusic(
+                            call.argument<String>("asset") ?: "",
+                            (call.argument<Double>("volume") ?: 0.7).toFloat(),
+                            call.argument<Boolean>("loop") ?: true))
+                        "setMusicVolume" -> {
+                            musicVolume = (call.argument<Double>("volume") ?: 0.7)
+                                .toFloat().coerceIn(0f, 1f)
+                            applyMusicVolume()
+                            result.success(true)
+                        }
+                        "pauseMusic" -> {
+                            try { musicPlayer?.pause() } catch (_: Exception) {}
+                            result.success(true)
+                        }
+                        "playSfx" -> result.success(playSfx(
+                            call.argument<String>("asset") ?: "",
+                            (call.argument<Double>("volume") ?: 0.9).toFloat()))
+                        else -> result.notImplemented()
+                    }
+                } catch (_: Exception) {
+                    result.success(false)
+                }
+            }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "puzzlequest/meta_events")
             .setMethodCallHandler { call, result ->
                 if (call.method != "levelCompleted") {

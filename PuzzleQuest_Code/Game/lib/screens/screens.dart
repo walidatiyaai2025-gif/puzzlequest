@@ -12,6 +12,7 @@ import '../core/api.dart';
 import '../core/ads_service.dart';
 import '../core/offline_download_task.dart';
 import '../core/ad_policy.dart';
+import '../core/audio_service.dart';
 import '../core/meta_app_events.dart';
 import '../core/push_service.dart';
 import '../core/models.dart';
@@ -31,10 +32,17 @@ import '../widgets/avatar_picker.dart';
 import '../widgets/published_village_scene.dart';
 import '../widgets/world_progress.dart';
 import '../widgets/world_image_reveal.dart';
+import '../widgets/design_polish.dart';
+import '../widgets/life_effects.dart';
+import '../widgets/animated_logo_intro.dart';
+import '../core/life_motion_policy.dart';
+import '../core/guide_policy.dart';
+import '../widgets/guide_overlay.dart';
 import '../game/gameplay.dart';
 import 'player_wallet_screen.dart';
 import 'friends_arena_screen.dart';
 import 'wheel_screen.dart';
+import 'daily_challenge_screen.dart';
 import '../core/content.dart';
 import '../core/studio_artwork.dart';
 import 'dart:typed_data';
@@ -78,7 +86,7 @@ const _screenTitles=<int, List<String>>{
   38:['الإعلان غير متاح','Ad Unavailable'],39:['حالات النظام','System States'],
   40:['خيارات الخصوصية','Privacy Consent'],
   41:['محفظتي','My Wallet'],42:['تحدي الأصدقاء','Friends Arena'],
-  43:['عجلة الحظ اليومية','Daily Wheel'],
+  43:['عجلة الحظ اليومية','Daily Wheel'],44:['تحدي اليوم','Daily Challenge'],
 };
 
 /// Ordered CMS levels only: never skip a locked or unpublished stage.
@@ -224,6 +232,10 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
   String? _selectedBuilding;
   final _gameplayKey = GlobalKey<PuzzleGameplayState>();
   PuzzleSession get s=>widget.session;
+  /// Wave-2 life quality for this build (parallax/tilt/village aliveness).
+  LifeQuality get _life=>lifeQualityOf(context,
+    lifeEffectsEnabled:s.lifeEffectsEnabled,reduceMotion:s.reduceMotion,
+    lowEndMode:s.lowEndMode);
   int get id=>widget.id;
   int _seenRecoveryEpoch=0;
   int _seenCatalogEpoch=0;
@@ -324,6 +336,8 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
         _queries.remove('collections');
         _queries.remove('village');
         _queries.remove('missions');
+        _queries.remove('wheel-home');
+        _queries.remove('daily-home');
       }
     });
   }
@@ -591,6 +605,8 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
       onPlay:(challengeId,levelId,mode)=>unawaited(_openArenaAttempt(challengeId,levelId,mode)),
       onSelectStage:(level)=>showFriendChallengePicker(context,s,level));
     case 43:return WheelScreen(session:s);
+    case 44:return DailyChallengeScreen(session:s,
+      onPlay:(levelId)=>unawaited(_openDailyChallenge(levelId)));
     default:return PQEmpty(text:_title());
   }}
   bool _openingArenaAttempt=false;
@@ -612,6 +628,17 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
     }catch(e){if(mounted&&s.api.token==bearer)_notice(_errorText(e));}
     finally{session.releaseArenaNavigation(reservation);_openingArenaAttempt=false;}
   }
+  bool _openingDaily=false;
+  Future<void> _openDailyChallenge(String levelId)async{
+    if(_openingDaily||s.offline||s.reauthenticationRequired)return;
+    _openingDaily=true;
+    try{
+      if(s.level(levelId)==null)await s.refreshCatalog();
+      if(!mounted||s.level(levelId)==null)return;
+      await _navigate(6,{'level':levelId,'daily_challenge':true});
+    }catch(e){if(mounted)_notice(_errorText(e));}
+    finally{_openingDaily=false;}
+  }
   Widget _scroll(Widget child)=>SingleChildScrollView(padding:const EdgeInsets.fromLTRB(16,8,16,24),child:child);
   Widget _stack(List<Widget> children)=>Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:children);
   Widget _splash() => LayoutBuilder(builder: (context, bounds) {
@@ -624,7 +651,15 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
           child: DecoratedBox(decoration: _splashPanel())),
         Positioned(left: 48 * scale, top: 185 * scale,
           width: 294 * scale, height: 300 * scale,
-          child: Image.asset('assets/branding/logo.png', fit: BoxFit.contain)),
+          child: AnimatedLogoIntro(
+            ready: s.ready,
+            reduceMotion: s.reduceMotion,
+            arabic: s.arabic,
+            // Owner's static logo remains the fallback if loading outlasts
+            // the intro (tap-skip / 2.5s cap), so the panel is never empty.
+            fallback: Image.asset('assets/branding/logo.png',
+                fit: BoxFit.contain),
+          )),
         Positioned(left: 32 * scale, top: 728 * scale,
           width: 326 * scale, height: 56 * scale,
           child: Container(decoration: _splashPanel(),
@@ -958,6 +993,94 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
       },
     ));
 
+  /// Daily-wheel entry on home, wired to the existing server state
+  /// (GET rewards/wheel: free_spin_available + next_reset_at). Read-only:
+  /// the wheel screen itself remains the authority for taking a spin, and
+  /// unauthenticated/offline players simply get the visual entry point.
+  /// The countdown is computed at build time and refreshed whenever home
+  /// rebuilds or is returned to (see _navigate), never by a local timer
+  /// claiming a spin the server has not granted.
+  Widget _homeWheelEntry(double scale){
+    final height=math.max(48.0,54*scale);
+    Widget entry(String status,{bool free=false})=>HomeWheelEntry(
+      title:s.tr('عجلة الحظ اليومية','Daily Wheel'),
+      statusLabel:status,freeAvailable:free,height:height,
+      onTap:()=>unawaited(_navigate(43)));
+    final generic=s.tr('لفّ كل يوم واكسب عملات وتلميحات',
+      'Spin daily for coins & hints');
+    if(!s.authenticated||s.offline)return entry(generic);
+    return FutureBuilder<Map<String,dynamic>>(
+      future:_queries.putIfAbsent('wheel-home',
+        ()=>s.fetch('wheel-home','rewards/wheel',background:true)),
+      builder:(context,snapshot){
+        final state=snapshot.data;
+        if(state==null)return entry(generic);
+        if(state['enabled']!=true){
+          return entry(s.tr('غير متاحة حاليًا','Not available right now'));
+        }
+        if(state['free_spin_available']==true){
+          final day=number(state['next_streak_day'],1);
+          return Stack(children:[
+            entry(s.tr('لفتك المجانية جاهزة — يوم $day من السلسلة',
+              'Free spin ready — streak day $day'),free:true),
+            GuideTipTrigger(session:s,context:GuideContext.wheelReady,
+              when:true,onAction:(){if(mounted)unawaited(_navigate(43));}),
+          ]);
+        }
+        final reset=DateTime.tryParse('${state['next_reset_at']??''}');
+        if(reset==null){
+          return entry(s.tr('استخدمت لفة اليوم — عد غدًا',
+            "Today's free spin used — come back tomorrow"));
+        }
+        final remaining=reset.toUtc().difference(DateTime.now().toUtc());
+        final countdown=formatWheelCountdown(remaining);
+        return entry(s.tr('اللفة المجانية القادمة بعد $countdown',
+          'Next free spin in $countdown'));
+      });
+  }
+
+  /// Daily-challenge entry on home, wired to the server state
+  /// (GET daily-challenge). Read-only here: the daily screen and the
+  /// server remain the authority for starting/claiming.
+  Widget _homeDailyEntry(double scale){
+    final height=math.max(48.0,54*scale);
+    Widget entry(String status,{bool ready=false})=>HomeWheelEntry(
+      entryKey:const ValueKey('home-daily-entry'),
+      title:s.tr('تحدي اليوم','Daily Challenge'),
+      statusLabel:status,freeAvailable:ready,height:height,
+      onTap:()=>unawaited(_navigate(44)));
+    final generic=s.tr('لغز واحد لكل اللاعبين اليوم','One puzzle for everyone today');
+    if(!s.authenticated||s.offline)return entry(generic);
+    return FutureBuilder<Map<String,dynamic>>(
+      future:_queries.putIfAbsent('daily-home',
+        ()=>s.fetch('daily-home','daily-challenge',background:true)),
+      builder:(context,snapshot){
+        final state=snapshot.data;
+        if(state==null)return entry(generic);
+        if(state['enabled']!=true||state['available']!=true){
+          return entry(s.tr('غير متاح حاليًا','Not available right now'));
+        }
+        final entryState='${obj(state['entry'])['state']??''}';
+        if(entryState=='completed'){
+          return entry(obj(state['entry'])['claimable']==true
+            ?s.tr('مكافأتك جاهزة للاستلام','Your reward is ready to claim')
+            :s.tr('أكملت تحدي اليوم','Today\'s challenge completed'),
+            ready:obj(state['entry'])['claimable']==true);
+        }
+        if(entryState=='timed_out'){
+          return entry(s.tr('انتهى وقت محاولة اليوم','Today\'s attempt timed out'));
+        }
+        if(entryState=='playing'||entryState=='paused'){
+          return entry(s.tr('أكمل محاولتك المؤقّتة','Resume your timed attempt'),ready:true);
+        }
+        return Stack(children:[
+          entry(s.tr('تحدي اليوم جاهز — العب الآن','Today\'s challenge is ready'),ready:true),
+          GuideTipTrigger(session:s,context:GuideContext.dailyChallenge,
+            when:true,onAction:(){if(mounted)unawaited(_navigate(44));}),
+        ]);
+      });
+  }
+
   /// The panorama and the collection strip swipe in sync; home never scrolls
   /// vertically. The server's published world set defines selectable pages.
   Widget _homeScreen()=>LayoutBuilder(builder:(context,space){
@@ -971,6 +1094,21 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
       final data=s.authenticated
         ?(snapshot.data??s.cached('collections')):<String,dynamic>{};
       return Column(children:[
+        // Guide: a claimable mission is worth one quiet tip a day.
+        // Shares the footer badge's cached 'missions' query, so this
+        // adds no extra request.
+        if(s.authenticated&&!s.offline)
+          FutureBuilder<Map<String,dynamic>>(
+            future:_queries.putIfAbsent('missions',
+              ()=>s.fetch('missions','missions')),
+            builder:(context,snapshot){
+              final data=snapshot.data??s.cached('missions');
+              final claimable=arr(data['missions']).map(obj)
+                .any((m)=>m['eligible']==true && m['claimed']!=true);
+              return GuideTipTrigger(session:s,
+                context:GuideContext.missionClaimable,when:claimable,
+                onAction:(){if(mounted)unawaited(_navigate(8));});
+            }),
         Padding(padding:EdgeInsets.symmetric(horizontal:12*scale),child:_homeHeader(scale)),
         SizedBox(height:math.max(17,22*scale),
           child:_recentActivityTicker(scale)),
@@ -1001,24 +1139,34 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
                     worldId:worldId))))));
           },
         ))),
-        // Independent fantasy actions: identical measured height, distinct taps.
-        SizedBox(height:math.max(48.0,76*scale),
+        // Independent fantasy actions: identical measured height, distinct
+        // taps. Play is the primary action, so it is wider and taller
+        // than before; the offline action keeps its own touch target.
+        SizedBox(height:math.max(54.0,84*scale),
           child:Padding(
             padding:EdgeInsets.symmetric(horizontal:12*scale),
             child:LayoutBuilder(builder:(context,buttonBounds){
               final actionHeight=buttonBounds.maxHeight;
               return Row(children:[
-                Expanded(child:HomePlayButton(
+                Expanded(flex:3,child:HomePlayButton(
                   height:actionHeight,
                   label:s.tr('العب','Play'),
                   onPressed:()=>unawaited(_openHomeWorldLevels(active)))),
                 SizedBox(width:10*scale),
-                Expanded(child:_worldDownloadCta(
+                Expanded(flex:2,child:_worldDownloadCta(
                   active,scale,visualHeight:actionHeight)),
               ]);
             }),
           ),
         ),
+        SizedBox(height:6*scale),
+        Padding(padding:EdgeInsets.symmetric(horizontal:12*scale),
+          child:Row(children:[
+            Expanded(child:_homeWheelEntry(scale)),
+            SizedBox(width:8*scale),
+            Expanded(child:_homeDailyEntry(scale)),
+          ])),
+        SizedBox(height:2*scale),
         _homeWorldStrip(ids,data,scale),
         if(s.offline)Padding(padding:EdgeInsets.only(bottom:2*scale),
           child:Text(s.tr('اللعب المحلي متاح — المكافآت تتطلب الاتصال',
@@ -1114,7 +1262,15 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
         tooltip:s.tr('الترتيب الأسبوعي','Weekly leaderboard'),
         icon:Icon(Icons.emoji_events_rounded,color:PQColors.gold,size:23*scale)),
       SizedBox(width:3*scale),Container(width:146*scale,height:64*scale,padding:EdgeInsets.symmetric(horizontal:10*scale,vertical:5*scale),
-        decoration: BoxDecoration(color: PQColors.background.withValues(alpha: .52),
+        decoration: BoxDecoration(
+          gradient:LinearGradient(
+            begin:AlignmentDirectional.topStart,
+            end:AlignmentDirectional.bottomEnd,
+            colors:[PQColors.surface.withValues(alpha:.92),
+              PQColors.background.withValues(alpha:.78)]),
+          border:Border.all(color:PQColors.gold.withValues(alpha:.38)),
+          boxShadow:const [BoxShadow(color:Color(0x55000000),
+            blurRadius:8,offset:Offset(0,3))],
           borderRadius: BorderRadius.circular(20)),
         child:Column(mainAxisAlignment:MainAxisAlignment.spaceEvenly,children:[
           _homeBalance('coin',s.tr('العملات','Coins'),s.authenticated?s.coins:null,scale),
@@ -1123,16 +1279,22 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
         ])),
     ])));
   }
-  Widget _homeBalance(String icon,String label,int? amount,double scale)=>Row(children:[
+  Widget _homeBalance(String icon,String label,int? amount,double scale)=>
+    Semantics(label:'$label: ${amount?.toString()??'—'}',child:Row(children:[
     Image.asset('assets/design/art/rewards/${icon=='coin'?'coins_stack':'hint_bulb'}.png',
       width:24*scale,height:24*scale,fit:BoxFit.contain,excludeFromSemantics:true),
     SizedBox(width:7*scale),Expanded(child:Text(label,maxLines:1,overflow:TextOverflow.ellipsis,
       style:TextStyle(fontSize:11*scale,color:PQColors.muted))),
-    RewardShine(gold:true,enabled:!s.reduceMotion && !MediaQuery.disableAnimationsOf(context),
-      child:Text(amount?.toString()??'—',style:TextStyle(fontSize:14*scale,
-        fontWeight:FontWeight.w700,color:PQColors.gold,
-        shadows:const [Shadow(color:Color(0x66FFBB31),blurRadius:6)]))),
-  ]);
+    // Amount scales down instead of overflowing the pill on narrow phones
+    // or with very large balances.
+    Flexible(child:FittedBox(fit:BoxFit.scaleDown,
+      alignment:AlignmentDirectional.centerEnd,
+      child:RewardShine(gold:true,enabled:!s.reduceMotion && !MediaQuery.disableAnimationsOf(context),
+      child:Text(amount?.toString()??'—',textDirection:TextDirection.ltr,
+        maxLines:1,style:TextStyle(fontSize:14*scale,
+        fontWeight:FontWeight.w800,color:PQColors.gold,
+        shadows:const [Shadow(color:Color(0x66FFBB31),blurRadius:6)]))))),
+  ]));
   Future<void> _chooseVillageOutsidePicture() async {
     final scenes=s.villagesForWorld(s.selectedWorldId);
     if(scenes.length<2)return;
@@ -1169,7 +1331,8 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
           (v)=>obj(v['payload'])['mode']=='restoration_map',
           orElse:()=>scenes.first);
         return SizedBox(height:height,width:double.infinity,
-          child:PublishedVillageScene(
+          child:ParallaxLayers(quality:_life,layers:[
+            ParallaxLayer(child:PublishedVillageScene(
             scene:scene,scenes:scenes,assets:s.publishedStudioAssets,
             showSceneSelector:false,
             buildings:buildings,
@@ -1187,7 +1350,9 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
             },
             onSelect:(id){unawaited(s.chooseVillage(id));setState((){});},
             onBuildingTap:(buildingId)=>_navigate(32,{'building':buildingId}),
-          ));
+            )),
+            ParallaxLayer(depth:1.7,child:VillageAliveOverlay(quality:_life)),
+          ]));
       }
       // Do not show Green Valley's village on Snow Land or another world.
       // Without a published village_scene, only show this world's artwork.
@@ -1206,14 +1371,17 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
           borderRadius:BorderRadius.circular(18),
           // Never paint labels across a world image, even before its
           // restoration_map is published. Status remains in the dashboard.
-          child:_verifiedStudioArtwork(background,
-            fallback:bundledWorld.isEmpty
-              ?const ColoredBox(color:Color(0xFF263C62))
-              :Image.asset('assets/design/art/worlds/$bundledWorld.png',
-                fit:BoxFit.cover,
-                errorBuilder:(_,__,___)=>const ColoredBox(
-                  color:Color(0xFF263C62))),
-            fit:BoxFit.cover),
+          child:ParallaxLayers(quality:_life,layers:[
+            ParallaxLayer(child:_verifiedStudioArtwork(background,
+              fallback:bundledWorld.isEmpty
+                ?const ColoredBox(color:Color(0xFF263C62))
+                :Image.asset('assets/design/art/worlds/$bundledWorld.png',
+                  fit:BoxFit.cover,
+                  errorBuilder:(_,__,___)=>const ColoredBox(
+                    color:Color(0xFF263C62))),
+              fit:BoxFit.cover)),
+            ParallaxLayer(depth:1.7,child:VillageAliveOverlay(quality:_life)),
+          ]),
         );
       }
       final cottage=_buildingStage(buildings,'cottage'),windmill=_buildingStage(buildings,'windmill');
@@ -1244,6 +1412,8 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
               size:.46*w,onTap:()=>_navigate(32,{'building':'cottage'})),
             if (buildings.isNotEmpty) _buildingSprite(id:'windmill',stage:windmill,x:left+.20*w,y:top+.43*h,
               size:.33*w,onTap:()=>_navigate(32,{'building':'windmill'})),
+            Positioned.fill(child:VillageAliveOverlay(quality:_life,
+              showBirds:false,showWater:false)),
             const Positioned.fill(child: IgnorePointer(child: DecoratedBox(
               decoration: BoxDecoration(gradient: LinearGradient(
                 begin: Alignment.topCenter, end: Alignment.bottomCenter,
@@ -1478,8 +1648,16 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
         child:Container(
           padding:const EdgeInsets.all(9),
           decoration:BoxDecoration(
-            color:PQColors.surface,
+            gradient:const LinearGradient(
+              begin:AlignmentDirectional.topStart,
+              end:AlignmentDirectional.bottomEnd,
+              colors:[Color(0xFF3B1D73),PQColors.surface,Color(0xFF180B38)],
+              stops:[0,.55,1]),
             border:Border.all(color:PQColors.gold.withValues(alpha:.55)),
+            boxShadow:const [
+              BoxShadow(color:Color(0x73000000),blurRadius:14,offset:Offset(0,7)),
+              BoxShadow(color:Color(0x33131030),blurRadius:0,offset:Offset(0,3)),
+            ],
             borderRadius:BorderRadius.circular(16)),
           child:Column(children:[
             AspectRatio(aspectRatio:1.45,
@@ -1523,7 +1701,7 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
       :published
         ?s.tr('اختر مرحلة من هذا العالم', 'Choose a stage from this world')
         :s.tr('بانتظار نشر العالم ومراحله', 'Awaiting published world content');
-    return Container(
+    return TiltCard(quality:_life,child:Container(
       decoration: PQWorldCardLighting.outer(accent, available: visibleOpen),
       child: Material(
         shape: RoundedRectangleBorder(borderRadius: PQWorldCardLighting.radius,
@@ -1532,7 +1710,8 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
         child: InkWell(
           onTap: visibleOpen ? ()=>_openHomeWorldLevels(worldId) : null,
           child: Stack(children: [
-            Positioned.fill(child: ColorFiltered(
+            Positioned.fill(child: ParallaxLayers(quality:_life,maxShift:5,layers:[
+              ParallaxLayer(child:ColorFiltered(
               colorFilter:ColorFilter.mode(
                 PQWorldCardLighting.artworkTint(available: visibleOpen)??Colors.white,
                 BlendMode.modulate),
@@ -1546,9 +1725,16 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
                   :Image.asset('assets/design/art/worlds/$art.png',
                       fit:BoxFit.cover,excludeFromSemantics:true),
                 fit:BoxFit.cover))),
+              ParallaxLayer(depth:1.8,child:VillageAliveOverlay(quality:_life,
+                showWater:false,pathY:.94)),
+            ])),
             Positioned.fill(child: IgnorePointer(child: DecoratedBox(
               decoration: BoxDecoration(
                 gradient: PQWorldCardLighting.scrim(available: visibleOpen)),
+            ))),
+            Positioned.fill(child: IgnorePointer(child: DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: PQWorldCardLighting.sheen(available: visibleOpen)),
             ))),
             ConstrainedBox(constraints: BoxConstraints(minHeight: visibleOpen ? 172 : 146),
               child: Align(alignment: Alignment.bottomCenter,
@@ -1563,8 +1749,21 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
                             Shadow(color: Color(0xAAFFBB31), blurRadius: 12),
                           ] : const [])),
                         if (available)
-                          _worldStars(levels)
-                        else Text(requirement),
+                          _worldCardProgress(worldId,levels)
+                        else ...[
+                          Text(requirement,maxLines:2,
+                            overflow:TextOverflow.ellipsis),
+                          const SizedBox(height:8),
+                          WorldProgressBar(
+                            state:visibleOpen
+                              ?WorldCardState.unconfirmed
+                              :WorldCardState.locked,
+                            fraction:visibleOpen?null:0,
+                            label:visibleOpen
+                              ?s.tr('بانتظار مراحل قابلة للعب',
+                                  'Awaiting playable stages')
+                              :s.tr('عالم مقفول','World locked')),
+                        ],
                       ])),
                     if (!visibleOpen) Padding(
                       padding: const EdgeInsetsDirectional.only(start: 10),
@@ -1579,25 +1778,58 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
           ]),
         ),
       ),
-    );
+    ));
   }
-  Widget _worldStars(List<LevelSpec> levels) {
+  /// Stars + confirmed stage progress for an available world card.
+  /// Progress comes from the same collections data as home; unconfirmed
+  /// (offline/loading) data shows an unconfirmed bar, never invented
+  /// completion. Completed = every published stage confirmed complete.
+  Widget _worldCardProgress(String worldId,List<LevelSpec> levels) {
     final levelIds = levels.map((level) => level.id).toSet();
     return FutureBuilder<Map<String, dynamic>>(
       future: s.authenticated && !s.offline
           ? _queries.putIfAbsent('collections', () => s.fetch('collections','collections'))
           : null,
       builder: (context, snapshot) {
-        final stars = arr(obj(snapshot.data)['pictures']).map(obj)
+        final data=snapshot.data??s.cached('collections');
+        final progress=_progressFor(worldId,data);
+        final stars = arr(obj(data)['pictures']).map(obj)
             .where((entry) => levelIds.contains(entry['level_id']))
             .fold<int>(0, (sum, entry) => sum + number(entry['best_stars']));
-        return Row(mainAxisSize: MainAxisSize.min, children: [
-          Image.asset('assets/design/ui/icons/star_gold.png', width: 22, height: 22,
-            excludeFromSemantics: true),
-          const SizedBox(width: 6),
-          Text(snapshot.hasData ? '$stars / ${levels.length * 3}' : '—',
-            textDirection: TextDirection.ltr,
-            style: const TextStyle(fontWeight: FontWeight.w700)),
+        final completed=progress.confirmed&&progress.total>0&&
+          progress.completed>=progress.total;
+        return Column(crossAxisAlignment:CrossAxisAlignment.stretch,
+          mainAxisSize:MainAxisSize.min,children:[
+          Row(children:[
+            Image.asset('assets/design/ui/icons/star_gold.png', width: 22, height: 22,
+              excludeFromSemantics: true),
+            const SizedBox(width: 6),
+            Text(progress.confirmed ? '$stars / ${levels.length * 3}' : '—',
+              textDirection: TextDirection.ltr,
+              style: const TextStyle(fontWeight: FontWeight.w700)),
+            if(completed)...[
+              const SizedBox(width:8),
+              Container(
+                key:ValueKey('world-completed-chip-$worldId'),
+                padding:const EdgeInsets.symmetric(horizontal:8,vertical:2),
+                decoration:BoxDecoration(color:PQColors.success,
+                  borderRadius:BorderRadius.circular(999)),
+                child:Text(s.tr('مكتمل','Completed'),maxLines:1,
+                  style:const TextStyle(fontSize:11,
+                    fontWeight:FontWeight.w900,color:Color(0xFF062B12)))),
+            ],
+          ]),
+          const SizedBox(height:7),
+          WorldProgressBar(
+            state:completed?WorldCardState.completed
+              :progress.confirmed?WorldCardState.inProgress
+              :WorldCardState.unconfirmed,
+            fraction:progress.confirmed&&progress.total>0
+              ?progress.completed/progress.total:null,
+            label:progress.confirmed
+              ?s.tr('${progress.completed} من ${progress.total} مرحلة · ${progress.percent}%',
+                  '${progress.completed} of ${progress.total} stages · ${progress.percent}%')
+              :s.tr('بانتظار مزامنة التقدم','Awaiting progress sync')),
         ]);
       },
     );
@@ -1660,11 +1892,15 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
           ClipRRect(
             borderRadius: BorderRadius.circular(18),
             child: Stack(children: [
-              Positioned.fill(child:_verifiedStudioArtwork(
-                (_publishedWorldArt(_levelWorldId)['background_asset_id']??'').toString(),
-                fallback:Image.asset('assets/design/art/worlds/$art.png',
-                  fit:BoxFit.cover,excludeFromSemantics:true),
-                fit:BoxFit.cover)),
+              Positioned.fill(child:ParallaxLayers(quality:_life,layers:[
+                ParallaxLayer(child:_verifiedStudioArtwork(
+                  (_publishedWorldArt(_levelWorldId)['background_asset_id']??'').toString(),
+                  fallback:Image.asset('assets/design/art/worlds/$art.png',
+                    fit:BoxFit.cover,excludeFromSemantics:true),
+                  fit:BoxFit.cover)),
+                ParallaxLayer(depth:1.7,child:VillageAliveOverlay(
+                  quality:_life,showWater:false)),
+              ])),
               Positioned.fill(child: DecoratedBox(decoration: BoxDecoration(
                 gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter,
                   colors: [Colors.transparent, PQColors.background.withValues(alpha: .95)]),
@@ -1740,7 +1976,7 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
         'المرحلة ${level.code}، ${completed ? 'مكتملة' : playable ? 'متاحة للعب' : 'مقفولة'}',
         'Level ${level.code}, ${completed ? 'completed' : playable ? 'ready to play' : 'locked'}'),
       enabled:playable,button:playable,
-      child:Container(
+      child:TiltCard(quality:_life,maxTilt:.05,child:Container(
         decoration:lighting.outer,
         child:Material(color:Colors.transparent,
           borderRadius:PQLevelTileLighting.radius,
@@ -1777,7 +2013,7 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
             ),
           ),
         ),
-      ),
+      )),
     );
   }
   LevelSpec? get _currentLevel=>widget.extra['challenge']!=null?s.level('${widget.extra['level']??''}'):s.practiceMode
@@ -1918,10 +2154,12 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
     final practice=_pinnedPracticeMode??=s.practiceMode;
     if(level==null)return PQEmpty(text:s.tr('المرحلة غير متاحة','Level unavailable'));
     final challengeId=widget.extra['challenge']?.toString();
+    final daily=widget.extra['daily_challenge']==true;
     final gameplay = PuzzleGameplay(key:_gameplayKey,level:level,session:s,
       challengeId:challengeId,challengeMode:widget.extra['challenge_mode']?.toString(),
+      dailyChallenge:daily,
       setupRemainingMs:widget.extra['setup_remaining_ms'] is int?widget.extra['setup_remaining_ms'] as int:null,
-      practice:challengeId==null&&practice,offlineTicket:widget.extra['offline']==true&&!practice,
+      practice:challengeId==null&&!daily&&practice,offlineTicket:widget.extra['offline']==true&&!practice&&!daily,
       onExit:()=>Navigator.pop(context),
       onLocalCompleted: () {
         if (mounted) setState(() => _completionPending = true);
@@ -1929,14 +2167,15 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
       onCompleted: (response) {
         if (!mounted) return;
         unawaited(s.refreshPlayer().catchError((Object _) {}));
-        if(challengeId==null&&!practice && response['state']=='completed'){
+        if(challengeId==null&&!daily&&!practice && response['state']=='completed'){
           unawaited(MetaAppEvents.levelCompleted(
             worldId:level.worldId,levelCode:level.code,
             stars:number(response['rating'])));
         }
         Navigator.of(context).pushReplacement(MaterialPageRoute(builder: (_) =>
-          ScreenPage(session: s, id: challengeId==null?7:42,
-            extra:challengeId==null?{'level':level.id,'result':response}:
+          ScreenPage(session: s, id: daily?44:(challengeId==null?7:42),
+            extra:daily?const <String,dynamic>{}:
+              challengeId==null?{'level':level.id,'result':response}:
               {'challenge':challengeId})));
       },
     );
@@ -1979,6 +2218,9 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
   Widget _completionView(LevelSpec? level, Map<String, dynamic> result, {bool pending = false, bool practice=false}) {
     final rating = number(result['rating']).clamp(0, 3);
     return Stack(fit: StackFit.expand, children: [
+      // Guide celebrates a real (non-pending) win; policy caps repeat
+      // celebrations so grinding stages never becomes nagging.
+      if(!pending)GuideTipTrigger(session:s,context:GuideContext.win,when:true),
       Image.asset('assets/images/celebrate.png', fit: BoxFit.cover, excludeFromSemantics: true),
       Column(children: [
         // Scale the entire result card to the available viewport. No vertical
@@ -1987,22 +2229,7 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
         child: Padding(padding: const EdgeInsets.fromLTRB(16, 8, 16, 6),
         child: Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 358),
           child: Column(children: [
-            if (rating == 3)
-              Image.asset('assets/design/art/rewards/stars_three.png',
-                width: 210, height: 82, fit: BoxFit.contain)
-            else
-              Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-                for (var i = 0; i < 3; i++)
-                  SizedBox(width: i == 1 ? 68 : 55, height: 82,
-                    child: ShaderMask(
-                      shaderCallback: (bounds) => const LinearGradient(
-                        begin: Alignment.topCenter, end: Alignment.bottomCenter,
-                        colors: [Color(0xFFFFF1A2), Color(0xFFFFBC20), Color(0xFFF2910A)],
-                      ).createShader(bounds),
-                      child: Icon(i < rating ? Icons.star_rounded : Icons.star_border_rounded,
-                        size: i == 1 ? 68 : 55, color: i < rating ? Colors.white : Colors.white38),
-                    )),
-              ]),
+            WinCelebrationStars(rating:rating,reduceMotion:s.reduceMotion),
             Container(
               width: double.infinity,
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
@@ -2045,7 +2272,12 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
             ] else ...[
               Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
                 _resultStat('coins_stack', result['coins_awarded']?.toString() ?? '—',
-                  s.tr('عملات مكتسبة', 'Coins earned')),
+                  s.tr('عملات مكتسبة', 'Coins earned'),
+                  valueWidget:result['coins_awarded'] is num
+                    ?CoinCountUpText(
+                        amount:number(result['coins_awarded']),
+                        reduceMotion:s.reduceMotion)
+                    :null),
                 _resultStat('stars_three', '$rating / 3', s.tr('التقييم', 'Rating')),
                 _resultStat('puzzle_piece', s.tr('الصورة', 'Picture'), s.tr('المجموعة', 'Collection')),
               ]),
@@ -2055,7 +2287,19 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
                   adsAllowed:PuzzleAdPolicy.instance.rewardedEnabled &&
                       PuzzleAdPolicy.instance.unit('rewarded')!=null))
                 Padding(padding:const EdgeInsets.only(top:14),
-                  child:PQAction(
+                  child:Container(
+                    key:const ValueKey('double-reward-frame'),
+                    decoration:BoxDecoration(
+                      borderRadius:BorderRadius.circular(22),
+                      boxShadow:const [
+                        BoxShadow(color:Color(0x66FFBB31),blurRadius:16,
+                          spreadRadius:1,offset:Offset(0,4)),
+                        BoxShadow(color:Color(0x55000000),blurRadius:8,
+                          offset:Offset(0,4)),
+                      ]),
+                    child:PQAction(
+                    style:PQActionStyle.gold,
+                    icon:Icons.play_circle_fill_rounded,
                     label:_pendingDoubleAttemptId=='${result['id']??''}' &&
                           _pendingDoubleRewardId!=null
                       ? s.tr('جارٍ التحقق تلقائيًا من المضاعفة', 'Doubling confirmation running automatically')
@@ -2101,7 +2345,7 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
                       _successNotice(s.tr('تمت مضاعفة مكافأتك ×2 بعد تحقق Google.',
                                    'Reward doubled x2 after Google SSV.'));
                     }),
-                  )),
+                    ))),
             ],
           ]),
         )),
@@ -2132,13 +2376,15 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
     ]);
   }
 
-  Widget _resultStat(String art, String value, String label) => Flexible(child: Semantics(
+  Widget _resultStat(String art, String value, String label,
+      {Widget? valueWidget}) => Flexible(child: Semantics(
     label: '$label: $value',
     child: Row(mainAxisSize: MainAxisSize.min, children: [
       Image.asset('assets/design/art/rewards/$art.png', width: 30, height: 30,
         fit: BoxFit.contain, excludeFromSemantics: true),
       const SizedBox(width: 4),
-      Flexible(child: Text(value, style: const TextStyle(fontWeight: FontWeight.w700))),
+      Flexible(child: valueWidget ??
+        Text(value, style: const TextStyle(fontWeight: FontWeight.w700))),
     ]),
   ));
 
@@ -2286,6 +2532,23 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
                 const Icon(Icons.chevron_left_rounded,color:PQColors.gold),
               ]))),
           ),
+          const SizedBox(height:5),
+          Material(color:Colors.transparent,
+            borderRadius:BorderRadius.circular(14),clipBehavior:Clip.antiAlias,
+            child:InkWell(onTap:()=>_navigate(44),
+              child:_previewPanel(minHeight:68,child:Row(children:[
+                const Icon(Icons.emoji_events_rounded,size:43,color:PQColors.gold),
+                const SizedBox(width:10),
+                Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,
+                  mainAxisSize:MainAxisSize.min,children:[
+                    Text(s.tr('تحدي اليوم','Daily Challenge'),
+                      style:Theme.of(context).textTheme.titleMedium),
+                    Text(s.tr('لغز واحد لكل اللاعبين وترتيب يومي','One puzzle for everyone, daily ranking'),
+                      style:const TextStyle(fontSize:11)),
+                  ])),
+                const Icon(Icons.chevron_left_rounded,color:PQColors.gold),
+              ]))),
+          ),
         ]),
       ),
     ]);
@@ -2330,6 +2593,9 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
             claimed:mission['claimed']==true,arabic:s.arabic,
             onClaim:()=>_perform(()async{
               await s.mutate('missions/${mission['id']}/claim');
+              s.trackAnalytics('mission_claim',
+                {'mission_type':'${mission['type']??'unknown'}'});
+              unawaited(PqAudio.instance.playSfx(PqSfx.missionClaim));
               if(mounted)_reload('missions');
             })),
         ]),
@@ -2721,12 +2987,50 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
     PQCard(child:SwitchListTile(value:s.reduceMotion,
       title:Text(s.tr('تقليل الحركة','Reduce motion')),
       onChanged:s.setReduceMotion)),
+    PQCard(child:SwitchListTile(value:s.musicEnabled,
+      title:Text(s.tr('الموسيقى','Music')),
+      subtitle:Text(s.tr('موسيقى القرية واللعب والاحتفال','Village, gameplay and celebration music')),
+      onChanged:s.setMusicEnabled)),
+    PQCard(child:Column(mainAxisSize:MainAxisSize.min,children:[
+      ListTile(title:Text(s.tr('مستوى الموسيقى','Music volume')),
+        trailing:Text('${(s.musicVolume*100).round()}%')),
+      Slider(value:s.musicVolume,min:0,max:1,
+        onChanged:s.musicEnabled?(v)=>s.setMusicVolume(v,persist:false):null,
+        onChangeEnd:s.musicEnabled?(v)=>s.setMusicVolume(v):null),
+    ])),
     PQCard(child:SwitchListTile(value:s.soundEnabled,
       title:Text(s.tr('المؤثرات الصوتية','Sound effects')),
       onChanged:s.setSoundEnabled)),
+    PQCard(child:Column(mainAxisSize:MainAxisSize.min,children:[
+      ListTile(title:Text(s.tr('مستوى المؤثرات','Effects volume')),
+        trailing:Text('${(s.sfxVolume*100).round()}%')),
+      Slider(value:s.sfxVolume,min:0,max:1,
+        onChanged:s.soundEnabled?(v)=>s.setSfxVolume(v,persist:false):null,
+        onChangeEnd:s.soundEnabled?(v)=>s.setSfxVolume(v):null),
+    ])),
     PQCard(child:SwitchListTile(value:s.hapticsEnabled,
       title:Text(s.tr('الاهتزاز عند التفاعل','Haptic feedback')),
       onChanged:s.setHapticsEnabled)),
+    PQCard(child:SwitchListTile(value:s.lifeEffectsEnabled,
+      title:Text(s.tr('روح وحيوية القرية والعوالم','Village & world life effects')),
+      subtitle:Text(s.tr('بارالاكس وميل البطاقات ودخان وطيور وشخصيات صغيرة',
+        'Parallax, card tilt, smoke, birds and tiny walkers')),
+      onChanged:s.setLifeEffectsEnabled)),
+    PQCard(child:SwitchListTile(value:s.lowEndMode,
+      title:Text(s.tr('وضع الأجهزة الضعيفة','Low-end device mode')),
+      subtitle:Text(s.tr('يخفف المؤثرات الحية لتوفير الأداء والبطارية',
+        'Thins life effects to save performance and battery')),
+      onChanged:s.setLowEndMode)),
+    PQCard(child:SwitchListTile(value:s.analyticsEnabled,
+      title:Text(s.tr('تحليلات اللعب','Gameplay analytics')),
+      subtitle:Text(s.tr('أحداث لعب مجمّعة لتحسين المراحل، بلا اسم أو بريد أو معرّف جهاز. إيقافها يحذف القائمة المحفوظة فورًا',
+        'Aggregated gameplay events to improve levels. No name, email or device id; turning this off deletes the saved queue immediately')),
+      onChanged:s.setAnalyticsEnabled)),
+    PQCard(child:SwitchListTile(value:s.guideEnabled,
+      title:Text(s.tr('المرشد نور','Guide character (Noor)')),
+      subtitle:Text(s.tr('نصائح واحتفالات خفيفة من بومة القرية، دون إزعاج',
+        'Gentle tips and celebrations from the village owl')),
+      onChanged:s.setGuideEnabled)),
     PQAction(label:s.tr('تسجيل الخروج','Log Out'),outlined:true,onPressed:()=>_perform(s.logout,next:18)),
   ]));
   Widget _menuItem(IconData icon,int target,String label)=>PQCard(child:ListTile(
@@ -2907,6 +3211,12 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
   @override void initState(){
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    // Wave-3 audio: this screen's music loop (home/gameplay/win/silent).
+    unawaited(PqAudio.instance.pushContext(this,pqMusicForScreenId(widget.id)));
+    if(widget.id==7){
+      unawaited(PqAudio.instance.playSfx(PqSfx.star));
+      unawaited(PqAudio.instance.playSfx(PqSfx.coin));
+    }
     _registerVisibleTasks();
     if(widget.id==7){
       WidgetsBinding.instance.addPostFrameCallback((_){
@@ -2961,6 +3271,7 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
   }
   int get _otpWait => _resendAvailableAt==null?0:math.max(0,_resendAvailableAt!.difference(DateTime.now()).inSeconds+1);
   @override void dispose(){
+    unawaited(PqAudio.instance.popContext(this));
     WidgetsBinding.instance.removeObserver(this);
     widget.session.removeListener(_onRecoveredSession);
     _nameField.dispose();_emailField.dispose();_passwordField.dispose();_confirmPasswordField.dispose();

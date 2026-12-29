@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import '../core/audio_service.dart';
 import '../core/session.dart';
 import '../core/theme.dart';
 import 'component_library.dart';
@@ -51,7 +52,12 @@ class PQAction extends StatelessWidget {
   final PQActionStyle style;
   final String? iconAsset;
   @override Widget build(BuildContext context)=>PQCTA(
-    label:label,onPressed:onPressed,icon:icon,iconAsset:iconAsset,loading:loading,
+    label:label,
+    onPressed:onPressed==null?null:(){
+      unawaited(PqAudio.instance.playSfx(PqSfx.buttonTap));
+      return onPressed!();
+    },
+    icon:icon,iconAsset:iconAsset,loading:loading,
     style:outlined?PQActionStyle.secondary:style);
 }
 class PQSectionTitle extends StatelessWidget {
