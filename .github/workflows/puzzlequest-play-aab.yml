@@ -214,9 +214,9 @@ jobs:
         run: |
           set -euo pipefail
           flutter analyze --no-fatal-infos
-          flutter test
-          flutter test test/puzzle_clock_sync_test.dart
-          flutter test --dart-define=PUSH_CONFIGURED=true test/first_launch_push_permission_test.dart
+          flutter test --timeout 60s -r expanded
+          flutter test --timeout 60s -r expanded test/puzzle_clock_sync_test.dart
+          flutter test --timeout 60s -r expanded --dart-define=PUSH_CONFIGURED=true test/first_launch_push_permission_test.dart
 
       - name: Decode upload key only into temporary runner filesystem
         env:

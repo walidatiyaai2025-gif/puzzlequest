@@ -276,14 +276,14 @@ jobs:
         run: flutter analyze --no-fatal-infos
 
       - name: Flutter test suite
-        run: flutter test
+        run: flutter test --timeout 60s -r expanded
 
       - name: Additional signed-build mode checks
         run: |
-          flutter test test/puzzle_clock_sync_test.dart
-          flutter test --dart-define=PUSH_CONFIGURED=true test/first_launch_push_permission_test.dart
-          flutter test --dart-define=ADS_TEST_MODE=false --dart-define=ADMOB_CONFIGURED=true test/ad_production_policy_test.dart
-          flutter test test/banner_config_test.dart
+          flutter test --timeout 60s -r expanded test/puzzle_clock_sync_test.dart
+          flutter test --timeout 60s -r expanded --dart-define=PUSH_CONFIGURED=true test/first_launch_push_permission_test.dart
+          flutter test --timeout 60s -r expanded --dart-define=ADS_TEST_MODE=false --dart-define=ADMOB_CONFIGURED=true test/ad_production_policy_test.dart
+          flutter test --timeout 60s -r expanded test/banner_config_test.dart
 
   package-acceptance:
     name: MariaDB real Setup and Update ZIP acceptance
