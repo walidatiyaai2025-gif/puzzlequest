@@ -14,7 +14,7 @@ void main(){
   // of ScreenPage. Authenticated data, gameplay assets and touch interactions
   // are covered separately by their focused fixtures/device acceptance.
   for(final arabic in [false,true]){
-    for(var id=1;id<=42;id++){
+    for(var id=1;id<=43;id++){
       testWidgets('route $id builds and disposes in ${arabic?'AR/RTL':'EN/LTR'} offline entry state',(tester)async{
         SharedPreferences.setMockInitialValues({});
         final api=ApiClient(client:MockClient((_)async=>http.Response('{}',503)));

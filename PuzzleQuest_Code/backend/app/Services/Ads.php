@@ -5,7 +5,7 @@ use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\{DB,Http,Cache};
 use Illuminate\Support\Str;
 final class Ads {
-    public function __construct(private Wallet $wallet,private Game $game,private AdConfiguration $adConfig){}
+    public function __construct(private Wallet $wallet,private Game $game,private AdConfiguration $adConfig,private Wheel $wheel){}
     public static function touchSession(int $uid,bool $optionalRead=false): void {
         // A recently recorded optional read cannot create a new ad session.
         // Keep all ad authorization and mutations on the original locked path.
@@ -20,8 +20,15 @@ final class Ads {
         },3);
     }
     public function request(int $uid,string $attempt,string $type,string $platform='android'): array {
-        if(!in_array($type,['hint','full_image','bonus_coins','offline_download','extra_time','skip_level','shuffle'],true))Json::fail('unsupported_ad_reward');$settings=$this->adConfig->get();if(!$settings['rewarded_enabled'])Json::fail('rewarded_disabled',409);if(!$settings['production_live'])Json::fail('paid_ads_not_approved',503);$configured=$this->adConfig->unit($platform,'rewarded');if(!$configured)Json::fail('admob_not_configured',503);$units=[$configured];
-        if($type==='offline_download'){
+        if(!in_array($type,['hint','full_image','bonus_coins','double_reward','offline_download','extra_time','skip_level','shuffle',Wheel::AD_REWARD_TYPE],true))Json::fail('unsupported_ad_reward');$settings=$this->adConfig->get();if(!$settings['rewarded_enabled'])Json::fail('rewarded_disabled',409);if(!$settings['production_live'])Json::fail('paid_ads_not_approved',503);$configured=$this->adConfig->unit($platform,'rewarded');if(!$configured)Json::fail('admob_not_configured',503);$units=[$configured];
+        if($type===Wheel::AD_REWARD_TYPE){
+            // Extra wheel spin: no puzzle attempt is involved. Eligibility
+            // (today's free spin taken, daily extra cap incl. pending
+            // reservations) is server-decided; the stored attempt_id is the
+            // fixed wheel sentinel, never a client-chosen attempt.
+            $this->wheel->assertExtraSpinEligible($uid);
+            $attempt=Wheel::ATTEMPT_SENTINEL;
+        }elseif($type==='offline_download'){
             $challenge=DB::table('offline_download_challenges')->where('id',$attempt)
                 ->where('user_id',$uid)->first();
             if(!$challenge || $challenge->state!=='collecting' ||
@@ -34,7 +41,7 @@ final class Ads {
         }else{
             $a=$this->game->owned($uid,$attempt);
             if(DB::table('friend_challenge_runs')->where('attempt_id',$attempt)->exists())Json::fail('challenge_rewarded_ads_disabled',409);
-            if($a->offline||($type==='bonus_coins'?$a->state!=='completed':!in_array($a->state,['playing','paused'],true)))Json::fail('attempt_not_eligible',409);
+            if($a->offline||(in_array($type,['bonus_coins','double_reward'],true)?$a->state!=='completed':!in_array($a->state,['playing','paused'],true)))Json::fail('attempt_not_eligible',409);
             if($type==='shuffle'){
                 $used=(int)$a->shuffles_used;
                 $verified=DB::table('reward_requests')->where('attempt_id',$attempt)
@@ -57,7 +64,11 @@ final class Ads {
         if($type==='bonus_coins'){
             $original=DB::table('ledger')->where('user_id',$uid)->where('reference','first:'.$a->level_id)->first();
             if(!$original||(Json::read($original->metadata)['attempt_id']??null)!==$attempt)Json::fail('bonus_only_for_first_completion',409);
-            if(DB::table('reward_requests')->where('attempt_id',$attempt)->where('type','bonus_coins')->where('state','granted')->exists())Json::fail('bonus_already_claimed',409);
+            if(DB::table('reward_requests')->where('attempt_id',$attempt)->whereIn('type',['bonus_coins','double_reward'])->where('state','granted')->exists())Json::fail('bonus_already_claimed',409);
+        }
+        if($type==='double_reward'){
+            if(!Game::completionAward($uid,$attempt,$a->level_id))Json::fail('double_reward_not_eligible',409);
+            if(DB::table('reward_requests')->where('attempt_id',$attempt)->whereIn('type',['bonus_coins','double_reward'])->where('state','granted')->exists())Json::fail('double_reward_already_claimed',409);
         }
         // A 24-hour SSV confirmation window is NOT a 24-hour global ad lock.
         // Reuse only the same pending attempt AND reward type on explicit retry.
@@ -67,7 +78,7 @@ final class Ads {
         // preventing concurrent duplicate requests across devices.
         // Every deliberately watched hint/offline/extra-time/skip ad has its OWN signed ID.
         // Reusing an old request would prevent counting a new real impression.
-        $pending=in_array($type,['hint','offline_download','extra_time','skip_level','shuffle'],true)?null:
+        $pending=in_array($type,['hint','offline_download','extra_time','skip_level','shuffle',Wheel::AD_REWARD_TYPE],true)?null:
             DB::table('reward_requests')->where('user_id',$uid)
             ->where('attempt_id',$attempt)->where('type',$type)
             ->where('state','pending')->where('expires_at','>',now())
@@ -162,11 +173,21 @@ final class Ads {
                 if($views>=Game::skipAdTarget((int)$snapshot['piece_count']))
                     $this->game->finishWithSkipAds($r->user_id,$r->attempt_id);
                 return ['accepted'=>true];
+            }elseif($r->type===Wheel::AD_REWARD_TYPE){
+                // Only this Google-signed callback grants the extra spin;
+                // Wheel picks the prize and credits idempotently by this
+                // reward request, so a duplicate callback cannot re-spin.
+                $this->wheel->grantExtraSpin($r->user_id,$r->id);
             }elseif($r->type==='bonus_coins'){
                 $attempt=DB::table('attempts')->where('id',$r->attempt_id)->where('user_id',$r->user_id)->first();
                 $first=$attempt?DB::table('ledger')->where('user_id',$r->user_id)->where('reference','first:'.$attempt->level_id)->first():null;
-                if(!$first||(Json::read($first->metadata)['attempt_id']??null)!==$r->attempt_id||DB::table('reward_requests')->where('attempt_id',$r->attempt_id)->where('type','bonus_coins')->where('state','granted')->exists())Json::fail('bonus_already_claimed',409);
+                if(!$first||(Json::read($first->metadata)['attempt_id']??null)!==$r->attempt_id||DB::table('reward_requests')->where('attempt_id',$r->attempt_id)->whereIn('type',['bonus_coins','double_reward'])->where('state','granted')->exists())Json::fail('bonus_already_claimed',409);
                 $this->wallet->change($r->user_id,'ad:'.$r->id,['coins'=>500],['reward'=>'first_completion_bonus']);
+            }elseif($r->type==='double_reward'){
+                $attempt=DB::table('attempts')->where('id',$r->attempt_id)->where('user_id',$r->user_id)->first();
+                $award=$attempt?Game::completionAward($r->user_id,$r->attempt_id,$attempt->level_id):null;
+                if(!$award||DB::table('reward_requests')->where('attempt_id',$r->attempt_id)->whereIn('type',['bonus_coins','double_reward'])->where('state','granted')->exists())Json::fail('double_reward_already_claimed',409);
+                $this->wallet->change($r->user_id,'double:'.$r->attempt_id,['coins'=>$award['coins']],['attempt_id'=>$r->attempt_id,'reward'=>'double_reward','base_reference'=>$award['reference']]);
             }else DB::table('preview_entitlements')->insert(['id'=>(string)Str::uuid(),'user_id'=>$r->user_id,'attempt_id'=>$r->attempt_id,'source'=>'rewarded','remaining_ms'=>10000,'created_at'=>now(),'updated_at'=>now()]);
             DB::table('reward_requests')->where('id',$r->id)->update(['state'=>'granted','provider_transaction_id'=>$query['transaction_id'],'updated_at'=>now()]);return ['accepted'=>true];
         },3);

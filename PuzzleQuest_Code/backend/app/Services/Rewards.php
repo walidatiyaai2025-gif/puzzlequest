@@ -125,6 +125,46 @@ final class Rewards {
             ->where('created_at','>=',$since)
             ->selectRaw('COUNT(*) AS weekly_pieces, SUM(CASE WHEN created_at >= ? THEN 1 ELSE 0 END) AS daily_pieces',[$cycles['daily']])
             ->first();
+        // Extended mission types, aggregated server-side from existing
+        // authoritative records only (no new tables):
+        // - coins_earned: positive coin deltas in the wallet ledger.
+        //   Mission-claim credits (reference 'mission:...') are EXCLUDED so
+        //   claiming a mission can never farm progress toward another (or
+        //   the same) coins_earned mission -- no self-farming loop. The
+        //   one-time starter gift ('initial') is also excluded, matching
+        //   Wallet::earnedCoins()/lifetime_coins semantics.
+        // - building_upgrades: ledger rows 'building:{id}:{to_stage}' are
+        //   written once per stage transition by upgrade() (idempotent
+        //   wallet reference), so counting them counts real upgrades in
+        //   the period; player_buildings only stores the current stage.
+        // - wheel_spins: claims of type exactly 'wheel_spin' (shared
+        //   contract with the wheel feature; one claim row per spin).
+        $types=array_column(array_merge($dailyRules,$weeklyRules),'type');
+        // One combined ledger aggregation serves coins_earned and
+        // building_upgrades (upgrade rows carry a negative coin delta, so
+        // they never inflate the positive-only coin sum).
+        $ledger=(object)['weekly_coins'=>0,'daily_coins'=>0,'weekly_upgrades'=>0,'daily_upgrades'=>0];
+        if(array_intersect(['coins_earned','building_upgrades'],$types)){
+            $expr=DB::connection()->getDriverName()==='mysql'
+                ? "COALESCE(CAST(JSON_EXTRACT(delta,'$.coins') AS SIGNED),0)"
+                : "COALESCE(CAST(json_extract(delta,'$.coins') AS INTEGER),0)";
+            $earn="`reference` NOT LIKE 'mission:%' AND `reference` <> 'initial' AND $expr > 0";
+            $ledger=DB::table('ledger')->where('user_id',$uid)
+                ->where('created_at','>=',$since)
+                ->selectRaw("SUM(CASE WHEN $earn THEN $expr ELSE 0 END) AS weekly_coins")
+                ->selectRaw("SUM(CASE WHEN created_at >= ? AND $earn THEN $expr ELSE 0 END) AS daily_coins",[$cycles['daily']])
+                ->selectRaw("SUM(CASE WHEN `reference` LIKE 'building:%' THEN 1 ELSE 0 END) AS weekly_upgrades")
+                ->selectRaw("SUM(CASE WHEN created_at >= ? AND reference LIKE 'building:%' THEN 1 ELSE 0 END) AS daily_upgrades",[$cycles['daily']])
+                ->first();
+        }
+        $spins=(object)['weekly_spins'=>0,'daily_spins'=>0];
+        if(in_array('wheel_spins',$types,true)){
+            $spins=DB::table('claims')->where('user_id',$uid)
+                ->where('type','wheel_spin')
+                ->where('created_at','>=',$since)
+                ->selectRaw('COUNT(*) AS weekly_spins, SUM(CASE WHEN created_at >= ? THEN 1 ELSE 0 END) AS daily_spins',[$cycles['daily']])
+                ->first();
+        }
         foreach($cycles as $period=>$start){
             $rules=$period==='daily'?$dailyRules:$weeklyRules;
             if(!$rules)continue;
@@ -134,6 +174,9 @@ final class Rewards {
                     'successful_attempts'=>(int)($daily?$totals->daily_successes:$totals->successes),
                     'unique_correct_piece_placements'=>(int)($daily?$pieces->daily_pieces:$pieces->weekly_pieces),
                     'successful_attempt_without_any_used_assistance'=>(int)($daily?$totals->daily_unassisted:$totals->unassisted),
+                    'coins_earned'=>(int)($daily?$ledger->daily_coins:$ledger->weekly_coins),
+                    'building_upgrades'=>(int)($daily?$ledger->daily_upgrades:$ledger->weekly_upgrades),
+                    'wheel_spins'=>(int)($daily?$spins->daily_spins:$spins->weekly_spins),
                     default=>0,
                 };
                 $ref=$m['id'].':'.$start->toDateString();
@@ -152,7 +195,21 @@ final class Rewards {
         return $rows;
     }
     public function mission(int $uid,string $id): array {
-        $m=collect($this->missions($uid))->firstWhere('id',$id);if(!$m||!$m['eligible'])Json::fail('mission_not_eligible',409);if($m['claimed'])Json::fail('mission_already_claimed',409);$ref=$id.':'.$m['cycle'];$w=$this->wallet->change($uid,'mission:'.$ref,['coins'=>(int)$m['reward_coins']]);DB::table('claims')->insert(['user_id'=>$uid,'type'=>'mission','reference'=>$ref,'created_at'=>now()]);self::invalidateMissionProjection($uid);return ['wallet'=>$w];
+        // One claim per player/mission/cycle: the user row lock serializes
+        // concurrent claims, the claims unique key is the backstop, and the
+        // wallet reference 'mission:{id}:{cycle}' makes the credit itself
+        // idempotent even if a retry slips past both checks.
+        return DB::transaction(function()use($uid,$id){
+            DB::table('users')->where('id',$uid)->lockForUpdate()->first();
+            $m=collect($this->missions($uid))->firstWhere('id',$id);
+            if(!$m||!$m['eligible'])Json::fail('mission_not_eligible',409);
+            if($m['claimed'])Json::fail('mission_already_claimed',409);
+            $ref=$id.':'.$m['cycle'];
+            $w=$this->wallet->change($uid,'mission:'.$ref,['coins'=>(int)$m['reward_coins']]);
+            DB::table('claims')->insert(['user_id'=>$uid,'type'=>'mission','reference'=>$ref,'created_at'=>now()]);
+            self::invalidateMissionProjection($uid);
+            return ['wallet'=>$w];
+        },3);
     }
     public function chest(int $uid): array {
         $rule=config('puzzlequest.rules.collections.reward_chest');$progress=DB::table('progress')->where('user_id',$uid)->whereIn('level_id',$rule['eligible_only_if']['all_level_ids_completed'])->get();if($progress->count()!==5||$progress->sum('best_stars')<10)Json::fail('chest_not_eligible',409);if(DB::table('claims')->where('user_id',$uid)->where('type','chest')->where('reference',$rule['id'])->exists())Json::fail('chest_already_claimed',409);$w=$this->wallet->change($uid,'chest:'.$rule['id'],['coins'=>300,'hints'=>2]);DB::table('claims')->insert(['user_id'=>$uid,'type'=>'chest','reference'=>$rule['id'],'created_at'=>now()]);return ['wallet'=>$w];

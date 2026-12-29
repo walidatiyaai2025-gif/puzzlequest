@@ -320,6 +320,27 @@
         "type": "successful_attempt_without_any_used_assistance",
         "target": 1,
         "reward_coins": 75
+      },
+      {
+        "id": "daily_coin_collector",
+        "name": {"ar": "اجمع العملات", "en": "Coin Collector"},
+        "type": "coins_earned",
+        "target": 200,
+        "reward_coins": 50
+      },
+      {
+        "id": "daily_builder",
+        "name": {"ar": "طوّر مبنى", "en": "Village Builder"},
+        "type": "building_upgrades",
+        "target": 1,
+        "reward_coins": 75
+      },
+      {
+        "id": "daily_wheel_spinner",
+        "name": {"ar": "أدر عجلة الحظ", "en": "Wheel Spinner"},
+        "type": "wheel_spins",
+        "target": 1,
+        "reward_coins": 50
       }
     ],
     "weekly": [
@@ -336,9 +357,30 @@
         "type": "unique_correct_piece_placements",
         "target": 200,
         "reward_coins": 200
+      },
+      {
+        "id": "weekly_coin_collector",
+        "name": {"ar": "جامع العملات الأسبوعي", "en": "Weekly Coin Collector"},
+        "type": "coins_earned",
+        "target": 1000,
+        "reward_coins": 200
+      },
+      {
+        "id": "weekly_builder",
+        "name": {"ar": "بنّاء القرية", "en": "Village Architect"},
+        "type": "building_upgrades",
+        "target": 3,
+        "reward_coins": 200
+      },
+      {
+        "id": "weekly_wheel_spinner",
+        "name": {"ar": "نجم عجلة الحظ", "en": "Wheel Star"},
+        "type": "wheel_spins",
+        "target": 5,
+        "reward_coins": 150
       }
     ],
-    "accounting": "Count each validated action/attempt once with event_id/attempt_id to avoid retries inflating mission progress; atomic Claim / confirmed ledger; no unearned amounts."
+    "accounting": "Count each validated action/attempt once with event_id/attempt_id to avoid retries inflating mission progress; atomic Claim / confirmed ledger; no unearned amounts. coins_earned sums positive ledger coin deltas in the period excluding mission-claim credits (mission:*) and the starter gift (initial) so claims cannot farm themselves; building_upgrades counts building:{id}:{stage} ledger rows; wheel_spins counts claims of type wheel_spin. Targets/rewards above are owner-tunable."
   },
   "events": {
     "launch_items": [],

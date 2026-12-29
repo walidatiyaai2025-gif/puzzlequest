@@ -233,7 +233,7 @@ final class ReadPerformanceContractTest extends TestCase {
         $this->assertSame(1,$rows['weekly-successful_attempt_without_any_used_assistance']['progress']);
     }
 
-    public function test_mission_projection_uses_at_most_three_queries_for_both_cycles(): void {
+    public function test_mission_projection_uses_at_most_five_queries_for_both_cycles(): void {
         $id=$this->player('Mission query budget');
         DB::flushQueryLog();DB::enableQueryLog();
         try{
@@ -241,7 +241,7 @@ final class ReadPerformanceContractTest extends TestCase {
             $queries=DB::getQueryLog();
         }finally{DB::disableQueryLog();DB::flushQueryLog();}
         $this->assertNotEmpty($rows);
-        $this->assertLessThanOrEqual(3,count($queries));
+        $this->assertLessThanOrEqual(5,count($queries)); // attempts, pieces, ledger (coins+upgrades), wheel claims, mission claims
         foreach($rows as $row)$this->assertSame(0,$row['progress']);
     }
 

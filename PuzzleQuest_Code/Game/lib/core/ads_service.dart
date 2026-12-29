@@ -218,7 +218,9 @@ class RewardedAdsService {
     }on ApiException catch(e){
       // A delayed Google callback may have credited the same first-time reward
       // after the previous attempt timed out. Never show a second ad for it.
-      if(kind=='bonus_coins' && e.message=='bonus_already_claimed'){
+      if((kind=='bonus_coins' || kind=='double_reward') &&
+          (e.message=='bonus_already_claimed' ||
+           e.message=='double_reward_already_claimed')){
         ensureActive();
         await session.refreshPlayer();
         ensureActive();
