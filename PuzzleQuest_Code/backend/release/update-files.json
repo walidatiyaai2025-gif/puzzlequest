@@ -7,7 +7,6 @@
   "include_production_vendor": false,
   "vendor_delta": false,
   "files": [
-    "VERSION",
     "app/Http/Controllers/AnalyticsController.php",
     "app/Http/Controllers/DailyChallengeController.php",
     "app/Http/Controllers/GameController.php",
