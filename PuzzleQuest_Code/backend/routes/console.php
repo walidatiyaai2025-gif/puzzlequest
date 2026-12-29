@@ -22,6 +22,7 @@ Artisan::command('pq:tick',function(){
     DB::table('reward_requests')->where('state','pending')->where('expires_at','<',now())->update(['state'=>'expired','updated_at'=>now()]);
     DB::table('api_tokens')->where('expires_at','<',now())->delete();DB::table('oauth_challenges')->where('expires_at','<',now()->subDay())->delete();DB::table('otp_challenges')->where('created_at','<',now()->subDay())->delete();
     DB::table('inbox')->where('expires_at','<',now())->delete();
+    try{app(\App\Services\GameplayAnalytics::class)->prune();}catch(\Throwable $e){/* Analytics retention never blocks housekeeping. */}
     app(\App\Services\FriendsArena::class)->expireLiveLobbies();
     app(\App\Services\FriendsArena::class)->expireGeneralChallenges();
     app(\App\Services\FriendsArena::class)->reconcileLiveSessions();
@@ -39,6 +40,8 @@ $observeSchedule=static function($event,string $task){
         ->onSuccess(static fn()=>\App\Services\PerformanceMetrics::scheduledOutcome($task,'success'))
         ->onFailure(static fn()=>\App\Services\PerformanceMetrics::scheduledOutcome($task,'failure'));
 };
+Artisan::command('pq:analytics-prune',function(){ $n=app(\App\Services\GameplayAnalytics::class)->prune(100000); $this->info('Pruned '.$n.' expired analytics events.'); return 0; })->purpose('Delete gameplay analytics events past the configured retention window');
+Schedule::command('pq:analytics-prune')->daily()->withoutOverlapping(10);
 Schedule::command('pq:tick')->everyMinute()->withoutOverlapping(10)->evenInMaintenanceMode();
 $observeSchedule(Schedule::command('queue:work --stop-when-empty --max-time=50 --tries=3 --timeout=45')->everyMinute()->withoutOverlapping(10),'queue_worker');
 $observeSchedule(Schedule::command('queue:prune-failed --hours=24')->daily(),'failed_job_prune');

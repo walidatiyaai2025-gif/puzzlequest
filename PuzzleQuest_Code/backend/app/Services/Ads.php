@@ -41,6 +41,10 @@ final class Ads {
         }else{
             $a=$this->game->owned($uid,$attempt);
             if(DB::table('friend_challenge_runs')->where('attempt_id',$attempt)->exists())Json::fail('challenge_rewarded_ads_disabled',409);
+            // Daily-challenge attempts earn only the daily tier/streak
+            // reward: no generic first-completion bonus ad on top. The
+            // bonus_coins/double_reward mutual exclusion below is unchanged.
+            if($type==='bonus_coins'&&DailyChallenge::isDailyAttempt($attempt))Json::fail('daily_challenge_ads_disabled',409);
             if($a->offline||(in_array($type,['bonus_coins','double_reward'],true)?$a->state!=='completed':!in_array($a->state,['playing','paused'],true)))Json::fail('attempt_not_eligible',409);
             if($type==='shuffle'){
                 $used=(int)$a->shuffles_used;
@@ -179,6 +183,10 @@ final class Ads {
                 // reward request, so a duplicate callback cannot re-spin.
                 $this->wheel->grantExtraSpin($r->user_id,$r->id);
             }elseif($r->type==='bonus_coins'){
+                // Grant-side twin of the request gate: a pending request
+                // created before the gate (or by any other path) still
+                // cannot credit bonus coins on a daily-challenge attempt.
+                if(DailyChallenge::isDailyAttempt($r->attempt_id))Json::fail('daily_challenge_ads_disabled',409);
                 $attempt=DB::table('attempts')->where('id',$r->attempt_id)->where('user_id',$r->user_id)->first();
                 $first=$attempt?DB::table('ledger')->where('user_id',$r->user_id)->where('reference','first:'.$attempt->level_id)->first():null;
                 if(!$first||(Json::read($first->metadata)['attempt_id']??null)!==$r->attempt_id||DB::table('reward_requests')->where('attempt_id',$r->attempt_id)->whereIn('type',['bonus_coins','double_reward'])->where('state','granted')->exists())Json::fail('bonus_already_claimed',409);

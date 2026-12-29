@@ -27,6 +27,7 @@ Route::middleware('administrator')->group(function(){
     $categories=\App\Http\Controllers\WorldCategoryController::class;
     Route::get('/admin/world-categories',[$categories,'index']);
     Route::get('/admin/performance-center',[\App\Http\Controllers\PerformanceCenterController::class,'index'])->middleware('throttle:30,1');
+    Route::get('/admin/analytics',[\App\Http\Controllers\AnalyticsController::class,'adminSummary'])->middleware('throttle:30,1');
     Route::post('/admin/performance-center',[\App\Http\Controllers\PerformanceCenterController::class,'save'])->middleware('throttle:admin-login');
     Route::get('/admin/performance-center/capacity',[\App\Http\Controllers\PerformanceCenterController::class,'index'])->middleware('throttle:30,1');
     Route::post('/admin/performance-center/capacity',[\App\Http\Controllers\PerformanceCenterController::class,'saveCapacity'])->middleware('throttle:admin-login');

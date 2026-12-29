@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import '../core/ads_service.dart';
 import '../core/api.dart';
 import '../core/models.dart';
+import '../core/audio_service.dart';
 import '../core/session.dart';
 import '../core/theme.dart';
 import '../widgets/pq_widgets.dart';
@@ -93,14 +94,19 @@ class _WheelScreenState extends State<WheelScreen>
     _spinAnimation = Tween<double>(begin: _angle, end: end).animate(
         CurvedAnimation(parent: _spinController, curve: Curves.easeOutCubic));
     _spinController.reset();
+    unawaited(PqAudio.instance.playSfx(PqSfx.wheelSpin));
     await _spinController.forward();
     _angle = end % (2 * math.pi);
   }
 
   Future<void> _revealSpin(Map<String, dynamic> spin) async {
+    // Covers both the free spin and the SSV-verified extra spin.
+    s.trackAnalytics('wheel_spin');
     final prize = obj(spin['prize']);
     await _animateTo(number(prize['segment_index']));
     if (!mounted) return;
+    unawaited(PqAudio.instance.playSfx(PqSfx.wheelWin));
+    unawaited(PqAudio.instance.playSfx(PqSfx.coin));
     setState(() => _reveal = s.tr(
         'مبروك! ربحت ${_prizeText(prize)}',
         'Congratulations! You won ${_prizeText(prize)}'));

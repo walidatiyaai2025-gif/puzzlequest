@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Brand colors mirroring PQColors in lib/core/theme.dart (dark-only theme).
+     Keep in sync: background #131030, surface #23134A, gold #FFBB31. -->
+<resources>
+    <color name="pq_background">#131030</color>
+    <color name="pq_surface">#23134A</color>
+    <color name="pq_gold">#FFBB31</color>
+</resources>

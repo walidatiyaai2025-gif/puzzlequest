@@ -13,19 +13,40 @@ String localized(dynamic value, bool arabic) {
 
 class PuzzlePieceSpec {
   const PuzzlePieceSpec({required this.id, required this.imagePath,
-    required this.target, required this.anchor, this.maskPath = ''});
+    required this.target, required this.anchor, this.maskPath = '',
+    this.row, this.column, this.flatEdgeCount});
   final String id;
   final String imagePath;
   final String maskPath;
   final List<double> target;
   final List<double> anchor;
+  /// Manifest grid position and flat (outer) edge count, when the manifest
+  /// carries them (`row`, `column`, `edges{top,right,bottom,left}` with
+  /// 0 = flat). Null on legacy manifests; smart-tray geometry then derives
+  /// both from [anchor]. Presentation only — never placement authority.
+  final int? row;
+  final int? column;
+  final int? flatEdgeCount;
   factory PuzzlePieceSpec.fromMap(Map<String,dynamic> data) => PuzzlePieceSpec(
     id: '${data['id']}',
     imagePath: '${data['image_path']}',
     maskPath: '${data['mask_path'] ?? ''}',
     target: arr(data['target_rect_px']).map((x)=>(x as num).toDouble()).toList(),
     anchor: arr(data['snap_anchor_px']).map((x)=>(x as num).toDouble()).toList(),
+    row: data['row'] is num ? (data['row'] as num).toInt() : null,
+    column: data['column'] is num ? (data['column'] as num).toInt() : null,
+    flatEdgeCount: _flatEdgeCount(data['edges']),
   );
+  static int? _flatEdgeCount(dynamic edges) {
+    if (edges is! Map) return null;
+    var flat = 0;
+    for (final side in const ['top','right','bottom','left']) {
+      final value = edges[side];
+      if (value is! num || !const {-1,0,1}.contains(value.toInt())) return null;
+      if (value.toInt() == 0) flat++;
+    }
+    return flat;
+  }
 }
 
 class PuzzleManifest {
