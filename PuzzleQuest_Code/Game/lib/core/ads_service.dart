@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:google_mobile_ads/google_mobile_ads.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'audio_service.dart';
 import 'session.dart';
 import 'api.dart';
 import 'ad_policy.dart';
@@ -51,8 +52,16 @@ class RewardedAdsService {
     });
     final closed = Completer<void>();
     ad.fullScreenContentCallback = FullScreenContentCallback<RewardedAd>(
-      onAdDismissedFullScreenContent: (_) => closed.complete(),
-      onAdFailedToShowFullScreenContent: (_, error) => closed.completeError(StateError(error.message)),
+      onAdShowedFullScreenContent: (ad) =>
+          unawaited(PqAudio.instance.setDucked(ad, true)),
+      onAdDismissedFullScreenContent: (ad) {
+        unawaited(PqAudio.instance.setDucked(ad, false));
+        closed.complete();
+      },
+      onAdFailedToShowFullScreenContent: (ad, error) {
+        unawaited(PqAudio.instance.setDucked(ad, false));
+        closed.completeError(StateError(error.message));
+      },
     );
     try {
       await ad.show(onUserEarnedReward: (_, _) {});
@@ -85,10 +94,14 @@ class RewardedAdsService {
     if(ad==null)return;
     final finished=Completer<void>();
     ad.fullScreenContentCallback=FullScreenContentCallback<InterstitialAd>(
-      onAdDismissedFullScreenContent:(_){
+      onAdShowedFullScreenContent:(ad)=>
+        unawaited(PqAudio.instance.setDucked(ad,true)),
+      onAdDismissedFullScreenContent:(ad){
+        unawaited(PqAudio.instance.setDucked(ad,false));
         if(!finished.isCompleted)finished.complete();
       },
-      onAdFailedToShowFullScreenContent:(_,error){
+      onAdFailedToShowFullScreenContent:(ad,error){
+        unawaited(PqAudio.instance.setDucked(ad,false));
         if(!finished.isCompleted)finished.completeError(StateError('$error'));
       },
     );
@@ -134,10 +147,16 @@ class RewardedAdsService {
       if(!current()||!policy.interstitialEnabled||!policy.canServe){await ad.dispose();return;}
       final done=Completer<void>();
       ad.fullScreenContentCallback=FullScreenContentCallback<InterstitialAd>(
-        onAdDismissedFullScreenContent:(_){
+        onAdShowedFullScreenContent:(ad){
+          session.trackAnalytics('ad_shown',{'ad_kind':'interstitial'});
+          unawaited(PqAudio.instance.setDucked(ad,true));
+        },
+        onAdDismissedFullScreenContent:(ad){
+          unawaited(PqAudio.instance.setDucked(ad,false));
           if(!done.isCompleted)done.complete();
         },
-        onAdFailedToShowFullScreenContent:(_,__){
+        onAdFailedToShowFullScreenContent:(ad,__){
+          unawaited(PqAudio.instance.setDucked(ad,false));
           if(!done.isCompleted)done.complete();
         },
       );
@@ -156,7 +175,11 @@ class RewardedAdsService {
     if(_rewardedInFlight)throw const RewardedAdException('in_progress');
     _rewardedInFlight=true;
     try{
-      return await _showRewarded(attemptId:attemptId,kind:kind);
+      final result=await _showRewarded(attemptId:attemptId,kind:kind);
+      if(result['confirmed']==true){
+        session.trackAnalytics('ad_claimed',{'ad_kind':kind});
+      }
+      return result;
     }finally{
       _rewardedInFlight=false;
     }
@@ -282,10 +305,16 @@ class RewardedAdsService {
         userId:'${ssv['user_id']}', customData:'${ssv['custom_data']}',
       ));
       ad.fullScreenContentCallback=FullScreenContentCallback<RewardedAd>(
-        onAdDismissedFullScreenContent:(_) {
+        onAdShowedFullScreenContent:(ad){
+          session.trackAnalytics('ad_shown',{'ad_kind':kind});
+          unawaited(PqAudio.instance.setDucked(ad,true));
+        },
+        onAdDismissedFullScreenContent:(ad) {
+          unawaited(PqAudio.instance.setDucked(ad,false));
           if(!finished.isCompleted)finished.complete();
         },
-        onAdFailedToShowFullScreenContent:(_,error) {
+        onAdFailedToShowFullScreenContent:(ad,error) {
+          unawaited(PqAudio.instance.setDucked(ad,false));
           if(!finished.isCompleted) {
             finished.completeError(const RewardedAdException('unavailable'));
           }
@@ -397,6 +426,7 @@ class RewardedAdsService {
     },requestId:requestId,isActive:active);
     if(!active())return {'verification_pending':true,'reward_request_id':requestId};
     if(result['confirmed']==true){
+      session.trackAnalytics('ad_claimed',{'ad_kind':kind});
       await _refreshConfirmedBalance(expectedBearer:bearer);
       if(!active())return {'verification_pending':true,'reward_request_id':requestId};
       if(kind!='full_image'){

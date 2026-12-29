@@ -11,6 +11,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
 import 'package:crypto/crypto.dart';
 import '../core/ads_service.dart';
+import '../core/audio_service.dart';
 import '../core/api.dart' show ApiException;
 import '../core/content.dart';
 import '../widgets/flying_puzzle_loader.dart';
@@ -362,6 +363,29 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
   TraySort _traySort=TraySort.defaultOrder;
   TrayFilter _trayFilter=TrayFilter.none;
   int _hintsUsed=0;
+  // Wave-3 analytics (allowlisted, opt-out in settings): one start and
+  // at most one terminal event per gameplay screen entry. Practice and
+  // arena challenges are not tracked as level funnel events.
+  bool _analyticsStarted=false,_analyticsTerminal=false;
+  void _trackAnalytics(String name,[Map<String,dynamic> extra=const {}]){
+    widget.session.trackAnalytics(name,{
+      'level_id':widget.level.id,'world_id':widget.level.worldId,
+      'piece_count':widget.level.pieceCount,...extra});
+  }
+  void _analyticsStart(){
+    if(_analyticsStarted||widget.practice||_challenge)return;
+    _analyticsStarted=true;
+    _trackAnalytics(_daily?'daily_challenge_start':'level_start');
+  }
+  void _analyticsComplete(Map<String,dynamic> result){
+    if(!_analyticsStarted||_analyticsTerminal)return;
+    _analyticsTerminal=true;
+    // Server rating/elapsed when present; local clock only as fallback.
+    final elapsed=number(result['elapsed_ms']);
+    _trackAnalytics(_daily?'daily_challenge_complete':'level_complete',{
+      'duration_ms':elapsed>0?elapsed:_activeMs,
+      'stars':number(result['rating']).clamp(0,3).toInt()});
+  }
   Map<String,TrayPieceGeometry> _trayGeometry={};
   Future<void> _partialWrites=Future<void>.value();
   DateTime _lastPartialSave=DateTime.fromMillisecondsSinceEpoch(0);
@@ -438,6 +462,10 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
   }
   @override
   void dispose(){
+    if(_analyticsStarted&&!_analyticsTerminal&&!_finished&&!_daily){
+      _analyticsTerminal=true;
+      _trackAnalytics('level_abandon',{'duration_ms':_activeMs});
+    }
     widget.session.removeListener(_onRecoveredSession);
     widget.session.leaveGameplay(owner:this);
     if(_attemptId!=null)widget.session.unregisterGameplayAttempt(_attemptId!);
@@ -829,6 +857,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
         _localComplete = (_offlineTicket || _practice) && manifest.pieces.every((piece) => journal.placed.contains(piece.id));
         _syncPending = _localComplete && !_practice;
       });
+      _analyticsStart();
       if(live){
         unawaited(_awaitBothReady(game));
         return;
@@ -1118,7 +1147,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
     if(!mounted||_exiting||!_sameAttemptAccount||!identical(journal,_journal)||id!=_attemptId||_finished)return;
     if(mounted)setState(()=>_pendingSave=journal.events.isNotEmpty);
     if (result['state']=='completed') {
-      _stopwatch.stop();_finished=true;
+      _stopwatch.stop();_finished=true;_analyticsComplete(result);
       await journal.discardAfterServerConfirmation();
       await _partialWrites;
       await PartialProgressStore.clear(id);
@@ -1213,7 +1242,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
     final result=await widget.session.api.get('attempts/$_attemptId');
     if(!mounted)return;
     if(result['state']=='completed'){
-      _finished=true;_stopwatch.stop();widget.onCompleted(result);return;
+      _finished=true;_stopwatch.stop();_analyticsComplete(result);widget.onCompleted(result);return;
     }
     _applyServerClock(result);
     if(mounted)setState((){
@@ -1545,6 +1574,8 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
         : Offset(piece.anchor[0] + cell / 2, piece.anchor[1] + cell / 2);
     if ((candidate - expected).distance > manifest.threshold) {
       if(widget.session.hapticsEnabled)unawaited(HapticFeedback.selectionClick());
+      if(widget.session.gameSoundEnabled)
+        unawaited(PqAudio.instance.playSfx(PqSfx.placeWrong));
       if(!widget.session.reduceMotion&&!_challenge)_flashBoard(Colors.redAccent);
       return;
     }
@@ -1704,7 +1735,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
       _trayOrder=[];_trayFilter=TrayFilter.none;_hintsUsed=0;_trayGeometry={};_elapsed=0;_serverTimeLimitMs=null;
       _checkingExpiry=false;_pollingServerClock=false;_clockUnverified=false;_lastExpiryCheck=null;
       _lastServerClockPoll=DateTime.fromMillisecondsSinceEpoch(0);
-      _finished=false;_paused=false;_exiting=false;_localComplete=false;_syncPending=false;_pendingSave=false;
+      _finished=false;_paused=false;_exiting=false;_analyticsStarted=false;_analyticsTerminal=false;_localComplete=false;_syncPending=false;_pendingSave=false;
       _syncTimer?.cancel();_syncFirstQueuedAt=null;_resetSyncFailures();
       _practice=false;
     });
@@ -1747,6 +1778,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
       if(r['piece_id']?.toString()!=selected)
         throw const FormatException('Unexpected hint piece');
       if(mounted)setState((){_hintPieceId=selected;_hintsUsed++;});
+      _trackAnalytics('hint_used');
       _savePartial();
     }catch(e){_showError(e);}
   }
@@ -2169,6 +2201,8 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
             onDragStarted:(){
               if(!mounted||(_draggingPiece!=null&&_draggingPiece!=piece.id))return;
               _clearDragReturn(repaint:false);_acceptedDragPiece=null;
+              if(widget.session.gameSoundEnabled)
+                unawaited(PqAudio.instance.playSfx(PqSfx.piecePick));
               setState(()=>_draggingPiece=piece.id);
               developer.Timeline.instantSync('pq.drag.start');
             },
@@ -2217,7 +2251,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
               image:image,label:'${s.tr('قطعة','Piece')} ${piece.id}',
               state:PQPieceState.idle,selected:_selected==piece.id,
               reduceMotion:s.reduceMotion,
-              onSelect:(){if(_returningPiece!=piece.id){setState(()=>_selected=piece.id);_savePartial();}})))),
+              onSelect:(){if(_returningPiece!=piece.id){if(widget.session.gameSoundEnabled)unawaited(PqAudio.instance.playSfx(PqSfx.piecePick));setState(()=>_selected=piece.id);_savePartial();}})))),
           ));
         })),
         IconButton(tooltip: s.tr('القطع التالية', 'Next pieces'),

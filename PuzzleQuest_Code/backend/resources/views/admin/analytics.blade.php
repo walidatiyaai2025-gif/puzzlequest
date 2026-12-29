@@ -1,0 +1,22 @@
+<!doctype html><html lang="{{ $ar?'ar':'en' }}" dir="{{ $ar?'rtl':'ltr' }}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Gameplay Analytics · PuzzleQuest</title><style>{!! file_get_contents(resource_path('css/admin.css')) !!}</style></head><body>
+<aside><a class="brand" href="/admin">PuzzleQuest<span>{{ $ar?'لوحة التحكم':'Admin' }}</span></a><nav><a href="/admin/module/2">{{ $ar?'العوالم والمراحل':'Worlds and stages' }}</a><a href="/admin/performance-center">{{ $ar?'مركز الأداء':'Performance Center' }}</a><a class="active" href="/admin/analytics">{{ $ar?'تحليلات اللعب':'Gameplay Analytics' }}</a></nav></aside>
+<main class="workspace"><header><div><div class="eyebrow">PUZZLEQUEST / GAMEPLAY ANALYTICS</div><h1>{{ $ar?'تحليلات اللعب':'Gameplay Analytics' }}</h1></div><a class="pill" href="{{ request()->fullUrlWithQuery(['lang'=>$ar?'en':'ar']) }}">{{ $ar?'English':'العربية' }}</a></header>
+<p>{{ $ar?'أرقام مجمّعة فقط من أحداث مسموحة محددة (بدء/إكمال/ترك مرحلة، تلميح، إعلان، عجلة، مهمة، تحدي اليوم). لا أسماء ولا بريد ولا معرّفات أجهزة، واللاعب يقدر يوقف الجمع من إعدادات التطبيق. الأحداث الخام تُحذف تلقائيًا بعد مدة الاحتفاظ.':'Aggregate counts only, from a fixed allowlist of gameplay events. No names, emails or device ids; players can opt out in app settings. Raw events are pruned automatically after the retention window.' }}</p>
+<p>{{ $ar?'الاحتفاظ':'Retention' }}: {{ $summary['retention_days'] }} {{ $ar?'يوم':'days' }} · {{ $ar?'النافذة المعروضة':'Window shown' }}: {{ $summary['days'] }} {{ $ar?'يوم':'days' }}</p>
+<form method="get" action="/admin/analytics" class="form-grid"><input type="hidden" name="lang" value="{{ $ar?'ar':'en' }}"><label>{{ $ar?'عدد الأيام':'Days' }}<select name="days">@foreach([7,14,30,90] as $d)<option value="{{ $d }}" @selected($summary['days']===$d)>{{ $d }}</option>@endforeach</select></label><button>{{ $ar?'تحديث':'Refresh' }}</button></form>
+<section><h2>{{ $ar?'قمع المراحل':'Level funnel' }}</h2><div class="cards">
+<article><small>{{ $ar?'بدء مرحلة':'Level starts' }}</small><strong>{{ $summary['funnel']['level_start'] }}</strong></article>
+<article><small>{{ $ar?'إكمال':'Completes' }}</small><strong>{{ $summary['funnel']['level_complete'] }}{{ $summary['funnel']['complete_rate_pct']!==null?' ('.$summary['funnel']['complete_rate_pct'].'%)':'' }}</strong></article>
+<article><small>{{ $ar?'ترك':'Abandons' }}</small><strong>{{ $summary['funnel']['level_abandon'] }}{{ $summary['funnel']['abandon_rate_pct']!==null?' ('.$summary['funnel']['abandon_rate_pct'].'%)':'' }}</strong></article>
+<article><small>{{ $ar?'تحدي اليوم: بدء / إكمال':'Daily challenge start / complete' }}</small><strong>{{ $summary['funnel']['daily_challenge_start'] }} / {{ $summary['funnel']['daily_challenge_complete'] }}</strong></article>
+<article><small>{{ $ar?'إعلانات: عُرضت / استُلمت مكافأتها':'Ads shown / claimed' }}</small><strong>{{ $summary['funnel']['ad_shown'] }} / {{ $summary['funnel']['ad_claimed'] }}</strong></article>
+</div></section>
+<section><h2>{{ $ar?'الأعداد لكل يوم (UTC)':'Counts per day (UTC)' }}</h2><div style="overflow:auto"><table><thead><tr><th>{{ $ar?'اليوم':'Day' }}</th><th>{{ $ar?'لاعبون نشطون':'Active players' }}</th>@foreach($events as $event)<th>{{ $event }}</th>@endforeach</tr></thead><tbody>
+@foreach($summary['per_day'] as $day)<tr><td>{{ $day['date'] }}</td><td>{{ $day['players'] }}</td>@foreach($events as $event)<td>{{ $day['counts'][$event] }}</td>@endforeach</tr>@endforeach
+<tr><td><strong>{{ $ar?'المجموع':'Total' }}</strong></td><td>—</td>@foreach($events as $event)<td><strong>{{ $summary['totals'][$event] }}</strong></td>@endforeach</tr>
+</tbody></table></div></section>
+<section><h2>{{ $ar?'أكثر المراحل تركًا':'Top abandoned levels' }}</h2><div style="overflow:auto"><table><thead><tr><th>level_id</th><th>{{ $ar?'بدء':'Starts' }}</th><th>{{ $ar?'إكمال':'Completes' }}</th><th>{{ $ar?'ترك':'Abandons' }}</th><th>{{ $ar?'نسبة الترك':'Abandon rate' }}</th></tr></thead><tbody>
+@forelse($summary['top_abandon_levels'] as $row)<tr><td><small>{{ $row['level_id'] }}</small></td><td>{{ $row['starts'] }}</td><td>{{ $row['completes'] }}</td><td>{{ $row['abandons'] }}</td><td>{{ $row['abandon_rate_pct']!==null?$row['abandon_rate_pct'].'%':'—' }}</td></tr>
+@empty<tr><td colspan="5">{{ $ar?'لا توجد أحداث ترك في هذه النافذة بعد.':'No abandon events in this window yet.' }}</td></tr>@endforelse
+</tbody></table></div></section>
+</main></body></html>

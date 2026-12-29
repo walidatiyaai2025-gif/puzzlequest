@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import '../core/audio_service.dart';
 import '../core/daily_challenge_policy.dart';
 import '../core/guide_policy.dart';
 import '../core/models.dart';
@@ -64,6 +65,7 @@ class _DailyChallengeScreenState extends State<DailyChallengeScreen> {
       if (!mounted) return;
       if (result['state'] is Map) _state = obj(result['state']);
       final reward = obj(result['reward']);
+      unawaited(PqAudio.instance.playSfx(PqSfx.dailyComplete));
       setState(() => _notice = s.tr(
           'مبروك! استلمت ${dailyRewardLabel(reward, true)}',
           'Congratulations! You claimed ${dailyRewardLabel(reward, false)}'));

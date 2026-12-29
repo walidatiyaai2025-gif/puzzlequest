@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../core/audio_service.dart';
 import '../core/life_motion_policy.dart';
 
 /// Wave-2 "life" widgets: drag parallax, touch tilt, an alive village
@@ -782,10 +783,10 @@ class DraggedPieceLift extends StatelessWidget {
   }
 }
 
-/// Placement feedback hook, reusing the existing audio system
-/// ([SystemSound], the same click gameplay already plays; the bundled
-/// chime asset has no audio-plugin dependency to play it through, so a
-/// future player can be injected here without touching gameplay).
+/// Placement feedback hook. Wave-3 audio wires the default sound to the
+/// real bundled SFX via [PqAudio] (place-correct, or section-complete
+/// when a row/column finishes); [PqAudio] itself falls back to the
+/// [SystemSound] click when no native audio handler is available.
 ///
 /// Injectable for tests; failures are swallowed so feedback can never
 /// break a placement.
@@ -810,7 +811,10 @@ class PlacementFeedback {
             : (hapticLight ?? HapticFeedback.lightImpact)());
       }
       if (soundEnabled) {
-        await (sound ?? () => SystemSound.play(SystemSoundType.click))();
+        await (sound ??
+            () => PqAudio.instance.playSfx(sectionComplete
+                ? PqSfx.sectionComplete
+                : PqSfx.placeCorrect))();
       }
     } catch (_) {
       // Decorative only: a missing haptic motor / sound route is fine.

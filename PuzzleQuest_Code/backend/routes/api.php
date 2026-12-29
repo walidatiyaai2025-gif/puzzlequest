@@ -24,6 +24,9 @@ Route::prefix('v1')->middleware('throttle:api')->group(function(){
     Route::get('support/recovered/{id}',[\App\Http\Controllers\SupportRecoveryController::class,'view']);
     Route::post('support/recovered/{id}/reply',[\App\Http\Controllers\SupportRecoveryController::class,'reply'])->middleware('throttle:identity');
     Route::middleware('player')->group(function(){
+        // Gameplay analytics ingestion (wave 3): allowlist-only, own
+        // client-event-id dedupe, so it stays outside `operation`.
+        Route::post('analytics/events',[\App\Http\Controllers\AnalyticsController::class,'ingest'])->middleware('throttle:30,1');
         Route::get('me',[Auth::class,'me']);Route::get('wallet/overview',[Game::class,'walletOverview']);Route::post('auth/logout',[Auth::class,'logout']);
         Route::post('account/reauth',[Auth::class,'reauth'])->middleware('throttle:identity');Route::post('account/reauth/request',[Auth::class,'reauthRequest'])->middleware('throttle:identity');Route::post('account/reauth/verify',[Auth::class,'reauthVerify'])->middleware('throttle:identity');
         Route::get('catalog',[Game::class,'catalog']);Route::get('attempts/{id}',[Game::class,'view']);Route::get('shop',[Game::class,'shop']);

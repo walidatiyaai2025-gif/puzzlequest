@@ -12,6 +12,7 @@ import '../core/api.dart';
 import '../core/ads_service.dart';
 import '../core/offline_download_task.dart';
 import '../core/ad_policy.dart';
+import '../core/audio_service.dart';
 import '../core/meta_app_events.dart';
 import '../core/push_service.dart';
 import '../core/models.dart';
@@ -2592,6 +2593,9 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
             claimed:mission['claimed']==true,arabic:s.arabic,
             onClaim:()=>_perform(()async{
               await s.mutate('missions/${mission['id']}/claim');
+              s.trackAnalytics('mission_claim',
+                {'mission_type':'${mission['type']??'unknown'}'});
+              unawaited(PqAudio.instance.playSfx(PqSfx.missionClaim));
               if(mounted)_reload('missions');
             })),
         ]),
@@ -2983,9 +2987,27 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
     PQCard(child:SwitchListTile(value:s.reduceMotion,
       title:Text(s.tr('تقليل الحركة','Reduce motion')),
       onChanged:s.setReduceMotion)),
+    PQCard(child:SwitchListTile(value:s.musicEnabled,
+      title:Text(s.tr('الموسيقى','Music')),
+      subtitle:Text(s.tr('موسيقى القرية واللعب والاحتفال','Village, gameplay and celebration music')),
+      onChanged:s.setMusicEnabled)),
+    PQCard(child:Column(mainAxisSize:MainAxisSize.min,children:[
+      ListTile(title:Text(s.tr('مستوى الموسيقى','Music volume')),
+        trailing:Text('${(s.musicVolume*100).round()}%')),
+      Slider(value:s.musicVolume,min:0,max:1,
+        onChanged:s.musicEnabled?(v)=>s.setMusicVolume(v,persist:false):null,
+        onChangeEnd:s.musicEnabled?(v)=>s.setMusicVolume(v):null),
+    ])),
     PQCard(child:SwitchListTile(value:s.soundEnabled,
       title:Text(s.tr('المؤثرات الصوتية','Sound effects')),
       onChanged:s.setSoundEnabled)),
+    PQCard(child:Column(mainAxisSize:MainAxisSize.min,children:[
+      ListTile(title:Text(s.tr('مستوى المؤثرات','Effects volume')),
+        trailing:Text('${(s.sfxVolume*100).round()}%')),
+      Slider(value:s.sfxVolume,min:0,max:1,
+        onChanged:s.soundEnabled?(v)=>s.setSfxVolume(v,persist:false):null,
+        onChangeEnd:s.soundEnabled?(v)=>s.setSfxVolume(v):null),
+    ])),
     PQCard(child:SwitchListTile(value:s.hapticsEnabled,
       title:Text(s.tr('الاهتزاز عند التفاعل','Haptic feedback')),
       onChanged:s.setHapticsEnabled)),
@@ -2999,6 +3021,11 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
       subtitle:Text(s.tr('يخفف المؤثرات الحية لتوفير الأداء والبطارية',
         'Thins life effects to save performance and battery')),
       onChanged:s.setLowEndMode)),
+    PQCard(child:SwitchListTile(value:s.analyticsEnabled,
+      title:Text(s.tr('تحليلات اللعب','Gameplay analytics')),
+      subtitle:Text(s.tr('أحداث لعب مجمّعة لتحسين المراحل، بلا اسم أو بريد أو معرّف جهاز. إيقافها يحذف القائمة المحفوظة فورًا',
+        'Aggregated gameplay events to improve levels. No name, email or device id; turning this off deletes the saved queue immediately')),
+      onChanged:s.setAnalyticsEnabled)),
     PQCard(child:SwitchListTile(value:s.guideEnabled,
       title:Text(s.tr('المرشد نور','Guide character (Noor)')),
       subtitle:Text(s.tr('نصائح واحتفالات خفيفة من بومة القرية، دون إزعاج',
@@ -3184,6 +3211,12 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
   @override void initState(){
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    // Wave-3 audio: this screen's music loop (home/gameplay/win/silent).
+    unawaited(PqAudio.instance.pushContext(this,pqMusicForScreenId(widget.id)));
+    if(widget.id==7){
+      unawaited(PqAudio.instance.playSfx(PqSfx.star));
+      unawaited(PqAudio.instance.playSfx(PqSfx.coin));
+    }
     _registerVisibleTasks();
     if(widget.id==7){
       WidgetsBinding.instance.addPostFrameCallback((_){
@@ -3238,6 +3271,7 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
   }
   int get _otpWait => _resendAvailableAt==null?0:math.max(0,_resendAvailableAt!.difference(DateTime.now()).inSeconds+1);
   @override void dispose(){
+    unawaited(PqAudio.instance.popContext(this));
     WidgetsBinding.instance.removeObserver(this);
     widget.session.removeListener(_onRecoveredSession);
     _nameField.dispose();_emailField.dispose();_passwordField.dispose();_confirmPasswordField.dispose();

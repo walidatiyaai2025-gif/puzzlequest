@@ -14,9 +14,11 @@ import 'api.dart';
 import 'models.dart';
 import 'push_service.dart';
 import 'ad_policy.dart';
+import 'audio_service.dart';
 import 'world_downloads.dart';
 import 'studio_artwork.dart';
 import 'foreground_scheduler.dart';
+import 'gameplay_analytics.dart';
 
 class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
   PuzzleSession({ApiClient? client}) : api = client ?? ApiClient();
@@ -74,16 +76,44 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   bool reduceMotion = false, soundEnabled = true, hapticsEnabled = true;
+  /// Wave-3 music/SFX: [soundEnabled] is the SFX mute (existing key),
+  /// [musicEnabled] the music mute; volumes are 0..1. Presentation only.
+  bool musicEnabled = true;
+  double musicVolume = 0.7, sfxVolume = 0.9;
   /// Wave-2 life effects (parallax/tilt/village aliveness) and the
   /// low-end performance mode that thins them out. Presentation only.
   bool lifeEffectsEnabled = true, lowEndMode = false;
   /// Wave-3 guide character (Noor) tips. Default on; presentation only,
   /// never influences rewards/hints. Persisted like the toggles above.
   bool guideEnabled = true;
+  /// Wave-3 gameplay analytics opt-out (default on). Allowlisted events
+  /// only, no PII; disabling drops the on-device queue immediately.
+  bool analyticsEnabled = true;
+  late final GameplayAnalytics analytics = GameplayAnalytics(send: (events) async {
+    if (!authenticated) throw StateError('analytics requires a player session');
+    try {
+      await api.post('analytics/events', {'events': events}, false);
+    } on ApiException catch (e) {
+      // 422/503 are permanent for this batch; anything else retries later.
+      if (e.status == 422 || e.status == 503) throw const AnalyticsRejected();
+      rethrow;
+    }
+  });
+  /// Queue one allowlisted analytics event. Never blocks gameplay and
+  /// never attributes events to a signed-out/offline-practice session.
+  void trackAnalytics(String name, [Map<String, dynamic> properties = const {}]) {
+    if (!analyticsEnabled || !authenticated || offlineGuest) return;
+    analytics.track(name, properties);
+  }
   final Set<Object> _voiceAudioOwners={};
   bool get gameSoundEnabled=>soundEnabled&&_voiceAudioOwners.isEmpty;
-  void holdVoiceAudio(Object owner){_voiceAudioOwners.add(owner);}
-  void releaseVoiceAudio(Object owner){_voiceAudioOwners.remove(owner);}
+  void holdVoiceAudio(Object owner){_voiceAudioOwners.add(owner);
+    unawaited(PqAudio.instance.setVoiceHeld(true));}
+  void releaseVoiceAudio(Object owner){_voiceAudioOwners.remove(owner);
+    unawaited(PqAudio.instance.setVoiceHeld(_voiceAudioOwners.isNotEmpty));}
+  void _applyAudioSettings()=>unawaited(PqAudio.instance.applySettings(
+    musicEnabled:musicEnabled,sfxEnabled:soundEnabled,
+    musicVolume:musicVolume,sfxVolume:sfxVolume));
   String? status;
   Map<String,dynamic> player = {}, daily = {}, catalogData = {};
   /// Selected world affects only published artwork, not gameplay eligibility.
@@ -239,6 +269,9 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
       enabled:()=>authenticated&&!offline&&!guest&&player['email_verified']==true,
       run:heartbeatFriendsPresence);
     unawaited(heartbeatFriendsPresence());
+    scheduler.register(this,'analytics-flush',seconds:()=>60,
+      enabled:()=>analyticsEnabled&&authenticated&&!offline,
+      run:()=>analytics.flush());
     // Also reconcile saved journals when the application starts online.
     if(authenticated && !reauthenticationRequired)unawaited(recoverOnline());
   }
@@ -246,6 +279,9 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state){
     _foreground=state==AppLifecycleState.resumed;
+    // Flush analytics before the OS can freeze/kill the process.
+    if(state==AppLifecycleState.paused||state==AppLifecycleState.inactive||
+       state==AppLifecycleState.hidden)unawaited(analytics.flush());
     scheduler.setForeground(_foreground);
     api.setBackgroundEnabled(_foreground);
     worldDownloads.setForeground(_foreground);
@@ -423,10 +459,17 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
       arabic=prefs.getBool('puzzlequest.arabic')??true;
       reduceMotion=prefs.getBool('puzzlequest.reduce_motion')??false;
       soundEnabled=prefs.getBool('puzzlequest.sound_enabled')??true;
+      musicEnabled=prefs.getBool('puzzlequest.music_enabled')??true;
+      musicVolume=pqClampVolume(prefs.getDouble('puzzlequest.music_volume')??0.7);
+      sfxVolume=pqClampVolume(prefs.getDouble('puzzlequest.sfx_volume')??0.9);
+      _applyAudioSettings();
       hapticsEnabled=prefs.getBool('puzzlequest.haptics_enabled')??true;
       lifeEffectsEnabled=prefs.getBool('puzzlequest.life_effects_enabled')??true;
       lowEndMode=prefs.getBool('puzzlequest.low_end_mode')??false;
       guideEnabled=prefs.getBool('puzzlequest.guide_enabled')??true;
+      analyticsEnabled=prefs.getBool('puzzlequest.analytics_enabled')??true;
+      await analytics.setEnabled(analyticsEnabled);
+      if(analyticsEnabled)await analytics.restore();
       offlineGuest=prefs.getBool('puzzlequest.offline_guest')??false;
       selectedWorldId=prefs.getString('puzzlequest.selected_world')??'green_valley';
       selectedVillageId=prefs.getString('puzzlequest.selected_village');
@@ -515,8 +558,24 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
     await (await SharedPreferences.getInstance()).setBool('puzzlequest.reduce_motion',value);
   }
   Future<void> setSoundEnabled(bool value) async {
-    soundEnabled=value; notifyListeners();
+    soundEnabled=value; notifyListeners(); _applyAudioSettings();
     await (await SharedPreferences.getInstance()).setBool('puzzlequest.sound_enabled',value);
+  }
+  Future<void> setMusicEnabled(bool value) async {
+    musicEnabled=value; notifyListeners(); _applyAudioSettings();
+    await (await SharedPreferences.getInstance()).setBool('puzzlequest.music_enabled',value);
+  }
+  /// Slider drags pass persist:false and persist once on release, so a
+  /// drag does not spam SharedPreferences writes.
+  Future<void> setMusicVolume(double value,{bool persist=true}) async {
+    musicVolume=pqClampVolume(value); notifyListeners(); _applyAudioSettings();
+    if(persist)await (await SharedPreferences.getInstance())
+      .setDouble('puzzlequest.music_volume',musicVolume);
+  }
+  Future<void> setSfxVolume(double value,{bool persist=true}) async {
+    sfxVolume=pqClampVolume(value); notifyListeners(); _applyAudioSettings();
+    if(persist)await (await SharedPreferences.getInstance())
+      .setDouble('puzzlequest.sfx_volume',sfxVolume);
   }
   Future<void> setHapticsEnabled(bool value) async {
     hapticsEnabled=value; notifyListeners();
@@ -534,6 +593,11 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
     guideEnabled=value; notifyListeners();
     await (await SharedPreferences.getInstance()).setBool('puzzlequest.guide_enabled',value);
   }
+  Future<void> setAnalyticsEnabled(bool value) async {
+    analyticsEnabled=value; notifyListeners();
+    await analytics.setEnabled(value);
+    await (await SharedPreferences.getInstance()).setBool('puzzlequest.analytics_enabled',value);
+  }
 
   Future<void> _authorize(Map<String, dynamic> response) async {
     if (response['state'] == 'mandatory_email_otp') throw const ApiException(423, 'mandatory_email_otp');
@@ -542,6 +606,7 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
     if (guest && api.token != null) previousGuestToken = api.token;
     if(player['id']!=obj(response['player'])['id']){
       worldDownloads.clearOwner();
+      unawaited(analytics.clear());
       _cache.clear();_staleResponses.clear();catalogData={};worlds=[];levels=_bundledLevels;_catalogRevision=null;_catalogRevisionBearer=null;
       _catalogProjectionDirty=false;_artPrefetchCatalogKey=null;_shopWarmAt=null;
       final prefs=await SharedPreferences.getInstance();await prefs.remove('puzzlequest.catalog');
@@ -616,7 +681,7 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
     try { await api.post('auth/logout',{}); } catch (_) {}
     try {await _pushService?.disable();}catch(_){}
     api.token = null;player={};offlineGuest=false;offline=false;reauthenticationRequired=false;
-    worldDownloads.clearOwner();levels=await LocalCatalog.load();worlds=[];catalogData={};_catalogRevision=null;_catalogRevisionBearer=null;_catalogProjectionDirty=false;_cache.clear();_staleResponses.clear();_shopWarmAt=null;
+    worldDownloads.clearOwner();unawaited(analytics.clear());levels=await LocalCatalog.load();worlds=[];catalogData={};_catalogRevision=null;_catalogRevisionBearer=null;_catalogProjectionDirty=false;_cache.clear();_staleResponses.clear();_shopWarmAt=null;
     final prefs=await SharedPreferences.getInstance();
     await _secure.delete(key:'puzzlequest.confirmed_player');
     await prefs.remove('puzzlequest.offline_guest');
@@ -637,7 +702,7 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
     // The deletion endpoint revoked the server session. Never call auth/logout
     // or refreshPlayer with a token which has just been invalidated.
     api.token=null;player={};offlineGuest=false;offline=false;reauthenticationRequired=false;
-    worldDownloads.clearOwner();levels=await LocalCatalog.load();worlds=[];catalogData={};_catalogRevision=null;_catalogRevisionBearer=null;_catalogProjectionDirty=false;_cache.clear();_staleResponses.clear();_shopWarmAt=null;
+    worldDownloads.clearOwner();unawaited(analytics.clear());levels=await LocalCatalog.load();worlds=[];catalogData={};_catalogRevision=null;_catalogRevisionBearer=null;_catalogProjectionDirty=false;_cache.clear();_staleResponses.clear();_shopWarmAt=null;
     final prefs=await SharedPreferences.getInstance();
     await _secure.delete(key:'puzzlequest.confirmed_player');
     await prefs.remove('puzzlequest.offline_guest');
@@ -1014,5 +1079,5 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
       WidgetsBinding.instance.removeObserver(this);
       SchedulerBinding.instance.removeTimingsCallback(_recordFrameTimings);
     }
-    _pushService?.dispose();worldDownloads.dispose();_artworkPrefetch.dispose();api.dispose();super.dispose();}
+    _pushService?.dispose();analytics.dispose();worldDownloads.dispose();_artworkPrefetch.dispose();api.dispose();super.dispose();}
 }

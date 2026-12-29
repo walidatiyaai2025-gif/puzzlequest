@@ -15,6 +15,7 @@ import 'widgets/app_footer_banner.dart';
 import 'widgets/persistent_banner_layout.dart';
 import 'core/ad_policy.dart';
 import 'core/ads_service.dart';
+import 'core/audio_service.dart';
 import 'core/orientation.dart';
 import 'core/guide_policy.dart';
 import 'widgets/guide_overlay.dart';
@@ -341,6 +342,7 @@ class _PuzzleQuestAppState extends State<PuzzleQuestApp> with WidgetsBindingObse
   }
   @override void didChangeAppLifecycleState(AppLifecycleState state){
     _inForeground=state==AppLifecycleState.resumed;
+    unawaited(PqAudio.instance.setBackgrounded(!_inForeground));
     widget.session.scheduler.setForeground(_inForeground);
     if(_inForeground){
       unawaited(RewardedAdsService.reconcilePendingInBackground(widget.session));
