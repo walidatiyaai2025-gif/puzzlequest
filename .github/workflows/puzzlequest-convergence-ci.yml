@@ -281,18 +281,31 @@ jobs:
           # Diagnostic bisect for the >15m suite hang: the 60s per-test
           # timeout does not interrupt it, so run the test files added
           # since the last green Flutter job individually under a hard
-          # wall-clock timeout and name the hanging file in an annotation.
+          # wall-clock timeout, then the rest in chunks of 6. Failures
+          # are named, with key output lines, in ::error:: annotations
+          # readable via the API (job logs are not).
+          failed=0
+          report() {
+            grep -aE '\[E\]|Timeout|EXCEPTION|Test failed|Expected:|Actual:|threw|still pending|Timer|failed to load|Error:' /tmp/flutter-test-out.txt | head -6 | while IFS= read -r line; do
+              esc=$(printf '%s' "$line" | sed 's/%/%25/g; s/\r/%0D/g')
+              echo "::error title=flutter-test-detail::$esc"
+            done
+          }
           for f in test/animated_logo_intro_test.dart test/audio_service_test.dart test/daily_challenge_test.dart test/design_polish_test.dart test/gameplay_analytics_test.dart test/guide_character_test.dart test/ios_readiness_contract_test.dart test/life_effects_test.dart test/partial_progress_test.dart test/piece_sync_policy_test.dart test/smart_tray_test.dart; do
             echo "RUNNING $f"
-            timeout 90 flutter test --timeout 60s -r expanded "$f" || { rc=$?; echo "::error title=flutter-test-hang-or-fail::$f rc=$rc"; exit 1; }
+            timeout 90 flutter test --timeout 60s -r expanded "$f" > /tmp/flutter-test-out.txt 2>&1; rc=$?
+            cat /tmp/flutter-test-out.txt
+            if [ $rc -ne 0 ]; then echo "::error title=flutter-test-hang-or-fail::$f rc=$rc"; report; failed=1; fi
           done
           mapfile -t rest < <(ls test/*_test.dart | grep -v -E 'test/(animated_logo_intro|audio_service|daily_challenge|design_polish|gameplay_analytics|guide_character|ios_readiness_contract|life_effects|partial_progress|piece_sync_policy|smart_tray)_test.dart')
           for ((i=0; i<${#rest[@]}; i+=6)); do
             chunk=("${rest[@]:i:6}")
             echo "RUNNING CHUNK ${chunk[*]}"
-            timeout 240 flutter test --timeout 60s -r expanded "${chunk[@]}" || { rc=$?; echo "::error title=flutter-test-hang-or-fail::${chunk[*]} rc=$rc"; exit 1; }
+            timeout 240 flutter test --timeout 60s -r expanded "${chunk[@]}" > /tmp/flutter-test-out.txt 2>&1; rc=$?
+            cat /tmp/flutter-test-out.txt
+            if [ $rc -ne 0 ]; then echo "::error title=flutter-test-hang-or-fail::${chunk[*]} rc=$rc"; report; failed=1; fi
           done
-
+          exit $failed
       - name: Additional signed-build mode checks
         run: |
           flutter test --timeout 60s -r expanded test/puzzle_clock_sync_test.dart
