@@ -32,6 +32,8 @@ import '../widgets/published_village_scene.dart';
 import '../widgets/world_progress.dart';
 import '../widgets/world_image_reveal.dart';
 import '../widgets/design_polish.dart';
+import '../widgets/life_effects.dart';
+import '../core/life_motion_policy.dart';
 import '../game/gameplay.dart';
 import 'player_wallet_screen.dart';
 import 'friends_arena_screen.dart';
@@ -225,6 +227,10 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
   String? _selectedBuilding;
   final _gameplayKey = GlobalKey<PuzzleGameplayState>();
   PuzzleSession get s=>widget.session;
+  /// Wave-2 life quality for this build (parallax/tilt/village aliveness).
+  LifeQuality get _life=>lifeQualityOf(context,
+    lifeEffectsEnabled:s.lifeEffectsEnabled,reduceMotion:s.reduceMotion,
+    lowEndMode:s.lowEndMode);
   int get id=>widget.id;
   int _seenRecoveryEpoch=0;
   int _seenCatalogEpoch=0;
@@ -1233,7 +1239,8 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
           (v)=>obj(v['payload'])['mode']=='restoration_map',
           orElse:()=>scenes.first);
         return SizedBox(height:height,width:double.infinity,
-          child:PublishedVillageScene(
+          child:ParallaxLayers(quality:_life,layers:[
+            ParallaxLayer(child:PublishedVillageScene(
             scene:scene,scenes:scenes,assets:s.publishedStudioAssets,
             showSceneSelector:false,
             buildings:buildings,
@@ -1251,7 +1258,9 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
             },
             onSelect:(id){unawaited(s.chooseVillage(id));setState((){});},
             onBuildingTap:(buildingId)=>_navigate(32,{'building':buildingId}),
-          ));
+            )),
+            ParallaxLayer(depth:1.7,child:VillageAliveOverlay(quality:_life)),
+          ]));
       }
       // Do not show Green Valley's village on Snow Land or another world.
       // Without a published village_scene, only show this world's artwork.
@@ -1270,14 +1279,17 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
           borderRadius:BorderRadius.circular(18),
           // Never paint labels across a world image, even before its
           // restoration_map is published. Status remains in the dashboard.
-          child:_verifiedStudioArtwork(background,
-            fallback:bundledWorld.isEmpty
-              ?const ColoredBox(color:Color(0xFF263C62))
-              :Image.asset('assets/design/art/worlds/$bundledWorld.png',
-                fit:BoxFit.cover,
-                errorBuilder:(_,__,___)=>const ColoredBox(
-                  color:Color(0xFF263C62))),
-            fit:BoxFit.cover),
+          child:ParallaxLayers(quality:_life,layers:[
+            ParallaxLayer(child:_verifiedStudioArtwork(background,
+              fallback:bundledWorld.isEmpty
+                ?const ColoredBox(color:Color(0xFF263C62))
+                :Image.asset('assets/design/art/worlds/$bundledWorld.png',
+                  fit:BoxFit.cover,
+                  errorBuilder:(_,__,___)=>const ColoredBox(
+                    color:Color(0xFF263C62))),
+              fit:BoxFit.cover)),
+            ParallaxLayer(depth:1.7,child:VillageAliveOverlay(quality:_life)),
+          ]),
         );
       }
       final cottage=_buildingStage(buildings,'cottage'),windmill=_buildingStage(buildings,'windmill');
@@ -1308,6 +1320,8 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
               size:.46*w,onTap:()=>_navigate(32,{'building':'cottage'})),
             if (buildings.isNotEmpty) _buildingSprite(id:'windmill',stage:windmill,x:left+.20*w,y:top+.43*h,
               size:.33*w,onTap:()=>_navigate(32,{'building':'windmill'})),
+            Positioned.fill(child:VillageAliveOverlay(quality:_life,
+              showBirds:false,showWater:false)),
             const Positioned.fill(child: IgnorePointer(child: DecoratedBox(
               decoration: BoxDecoration(gradient: LinearGradient(
                 begin: Alignment.topCenter, end: Alignment.bottomCenter,
@@ -1595,7 +1609,7 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
       :published
         ?s.tr('اختر مرحلة من هذا العالم', 'Choose a stage from this world')
         :s.tr('بانتظار نشر العالم ومراحله', 'Awaiting published world content');
-    return Container(
+    return TiltCard(quality:_life,child:Container(
       decoration: PQWorldCardLighting.outer(accent, available: visibleOpen),
       child: Material(
         shape: RoundedRectangleBorder(borderRadius: PQWorldCardLighting.radius,
@@ -1604,7 +1618,8 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
         child: InkWell(
           onTap: visibleOpen ? ()=>_openHomeWorldLevels(worldId) : null,
           child: Stack(children: [
-            Positioned.fill(child: ColorFiltered(
+            Positioned.fill(child: ParallaxLayers(quality:_life,maxShift:5,layers:[
+              ParallaxLayer(child:ColorFiltered(
               colorFilter:ColorFilter.mode(
                 PQWorldCardLighting.artworkTint(available: visibleOpen)??Colors.white,
                 BlendMode.modulate),
@@ -1618,6 +1633,9 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
                   :Image.asset('assets/design/art/worlds/$art.png',
                       fit:BoxFit.cover,excludeFromSemantics:true),
                 fit:BoxFit.cover))),
+              ParallaxLayer(depth:1.8,child:VillageAliveOverlay(quality:_life,
+                showWater:false,pathY:.94)),
+            ])),
             Positioned.fill(child: IgnorePointer(child: DecoratedBox(
               decoration: BoxDecoration(
                 gradient: PQWorldCardLighting.scrim(available: visibleOpen)),
@@ -1668,7 +1686,7 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
           ]),
         ),
       ),
-    );
+    ));
   }
   /// Stars + confirmed stage progress for an available world card.
   /// Progress comes from the same collections data as home; unconfirmed
@@ -1782,11 +1800,15 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
           ClipRRect(
             borderRadius: BorderRadius.circular(18),
             child: Stack(children: [
-              Positioned.fill(child:_verifiedStudioArtwork(
-                (_publishedWorldArt(_levelWorldId)['background_asset_id']??'').toString(),
-                fallback:Image.asset('assets/design/art/worlds/$art.png',
-                  fit:BoxFit.cover,excludeFromSemantics:true),
-                fit:BoxFit.cover)),
+              Positioned.fill(child:ParallaxLayers(quality:_life,layers:[
+                ParallaxLayer(child:_verifiedStudioArtwork(
+                  (_publishedWorldArt(_levelWorldId)['background_asset_id']??'').toString(),
+                  fallback:Image.asset('assets/design/art/worlds/$art.png',
+                    fit:BoxFit.cover,excludeFromSemantics:true),
+                  fit:BoxFit.cover)),
+                ParallaxLayer(depth:1.7,child:VillageAliveOverlay(
+                  quality:_life,showWater:false)),
+              ])),
               Positioned.fill(child: DecoratedBox(decoration: BoxDecoration(
                 gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter,
                   colors: [Colors.transparent, PQColors.background.withValues(alpha: .95)]),
@@ -1862,7 +1884,7 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
         'المرحلة ${level.code}، ${completed ? 'مكتملة' : playable ? 'متاحة للعب' : 'مقفولة'}',
         'Level ${level.code}, ${completed ? 'completed' : playable ? 'ready to play' : 'locked'}'),
       enabled:playable,button:playable,
-      child:Container(
+      child:TiltCard(quality:_life,maxTilt:.05,child:Container(
         decoration:lighting.outer,
         child:Material(color:Colors.transparent,
           borderRadius:PQLevelTileLighting.radius,
@@ -1899,7 +1921,7 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
             ),
           ),
         ),
-      ),
+      )),
     );
   }
   LevelSpec? get _currentLevel=>widget.extra['challenge']!=null?s.level('${widget.extra['level']??''}'):s.practiceMode
@@ -2853,6 +2875,16 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
     PQCard(child:SwitchListTile(value:s.hapticsEnabled,
       title:Text(s.tr('الاهتزاز عند التفاعل','Haptic feedback')),
       onChanged:s.setHapticsEnabled)),
+    PQCard(child:SwitchListTile(value:s.lifeEffectsEnabled,
+      title:Text(s.tr('روح وحيوية القرية والعوالم','Village & world life effects')),
+      subtitle:Text(s.tr('بارالاكس وميل البطاقات ودخان وطيور وشخصيات صغيرة',
+        'Parallax, card tilt, smoke, birds and tiny walkers')),
+      onChanged:s.setLifeEffectsEnabled)),
+    PQCard(child:SwitchListTile(value:s.lowEndMode,
+      title:Text(s.tr('وضع الأجهزة الضعيفة','Low-end device mode')),
+      subtitle:Text(s.tr('يخفف المؤثرات الحية لتوفير الأداء والبطارية',
+        'Thins life effects to save performance and battery')),
+      onChanged:s.setLowEndMode)),
     PQAction(label:s.tr('تسجيل الخروج','Log Out'),outlined:true,onPressed:()=>_perform(s.logout,next:18)),
   ]));
   Widget _menuItem(IconData icon,int target,String label)=>PQCard(child:ListTile(

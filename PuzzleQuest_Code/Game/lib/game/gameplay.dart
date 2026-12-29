@@ -27,6 +27,8 @@ import '../widgets/component_library.dart';
 import 'timed_preview.dart';
 import 'puzzle_clock_sync.dart';
 import '../core/reward_error_messages.dart';
+import '../core/life_motion_policy.dart';
+import '../widgets/life_effects.dart';
 
 class PuzzleGameplay extends StatefulWidget {
   const PuzzleGameplay({super.key, required this.level, required this.session,
@@ -334,6 +336,8 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
   bool _practiceImageVisible=false;
   String _adLoadingMessage='جارٍ تجهيز الإعلان…';
   Color? _boardFlash;
+  int _starBurstTrigger=0;
+  Alignment _starBurstAlignment=Alignment.center;
   Timer? _boardFlashTimer;
   List<String> _trayOrder=[];
   void _flashBoard(Color color){
@@ -1436,8 +1440,32 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
       developer.Timeline.instantSync('pq.placement.snap',arguments:{'ms':placement.elapsedMicroseconds/1000});
       if(!widget.session.reduceMotion&&!_challenge)_flashBoard(Colors.greenAccent);
       if(_hintPieceId==piece.id)_hintPieceId=null;
-      if(widget.session.hapticsEnabled)unawaited(HapticFeedback.lightImpact());
-      if(widget.session.gameSoundEnabled)unawaited(SystemSound.play(SystemSoundType.click));
+      // Wave-2 life: haptic + placement sound on every correct piece,
+      // stronger haptic and a star burst when a row/column completes.
+      // Celebration only — journal/server state above is untouched.
+      final gridSize=math.sqrt(manifest.pieces.length).round();
+      final placedCells=<int>{
+        for(final placed in manifest.pieces)
+          if(_journal!.placed.contains(placed.id))
+            lifeCellIndex(anchorX:placed.anchor[0],anchorY:placed.anchor[1],
+              boardSize:manifest.boardSize,gridSize:gridSize),
+      }..remove(-1);
+      final sectionComplete=completesRowOrColumn(gridSize:gridSize,
+        placedCells:placedCells,
+        cell:lifeCellIndex(anchorX:piece.anchor[0],anchorY:piece.anchor[1],
+          boardSize:manifest.boardSize,gridSize:gridSize));
+      unawaited(PlacementFeedback.standard.correct(
+        hapticsEnabled:widget.session.hapticsEnabled,
+        soundEnabled:widget.session.gameSoundEnabled,
+        sectionComplete:sectionComplete));
+      if(sectionComplete&&mounted){
+        setState((){
+          _starBurstAlignment=Alignment(
+            (piece.anchor[0]/manifest.boardSize)*2-1,
+            (piece.anchor[1]/manifest.boardSize)*2-1);
+          _starBurstTrigger++;
+        });
+      }
       if (_remainingPieces.isEmpty) {
         _localComplete = true;
         _stopwatch.stop();
@@ -1899,6 +1927,12 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
                         icon:const Icon(Icons.close_rounded),
                         label:Text(s.tr('إغلاق المعاينة','Close preview'))),
                     ]))),
+                Positioned.fill(child:StarBurst(
+                  trigger:_starBurstTrigger,
+                  alignment:_starBurstAlignment,
+                  quality:lifeQualityOf(context,
+                    lifeEffectsEnabled:s.lifeEffectsEnabled,
+                    reduceMotion:s.reduceMotion,lowEndMode:s.lowEndMode))),
                 if(_boardFlash!=null)
                   Positioned.fill(child:IgnorePointer(child:AnimatedContainer(
                     key:const ValueKey('puzzle-board-result-flash'),
@@ -1992,8 +2026,12 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
             },
             feedback: Builder(builder: (context) {
               final scale = imageScale();
-              return RepaintBoundary(child:Image.memory(image, width: sourceSize.width * scale,
-                height: sourceSize.height * scale, fit: BoxFit.fill, gaplessPlayback:true));
+              return RepaintBoundary(child:DraggedPieceLift(
+                quality:lifeQualityOf(context,
+                  lifeEffectsEnabled:s.lifeEffectsEnabled,
+                  reduceMotion:s.reduceMotion,lowEndMode:s.lowEndMode),
+                child:Image.memory(image, width: sourceSize.width * scale,
+                  height: sourceSize.height * scale, fit: BoxFit.fill, gaplessPlayback:true)));
             }),
             childWhenDragging:const SizedBox(width:76,height:76),
             child:Opacity(opacity:_returningPiece==piece.id?0:1,child:SizedBox(width:78,height:76,child:PQPuzzlePieceView(
