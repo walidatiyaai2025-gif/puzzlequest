@@ -41,13 +41,34 @@ class HomePlayButton extends StatelessWidget {
               stops: [0, .34, .82, 1],
             ),
             boxShadow: const [
-              BoxShadow(color: Color(0x887E2C9A), blurRadius: 9, spreadRadius: 1),
-              BoxShadow(color: Color(0x66FFAB00), blurRadius: 12),
+              // Layered depth: warm bloom, coloured lift, hard bottom edge
+              // so Play reads as the raised primary action on home.
+              BoxShadow(color: Color(0x66FFAB00), blurRadius: 18, spreadRadius: 1),
+              BoxShadow(color: Color(0x887E2C9A), blurRadius: 10, spreadRadius: 1,
+                offset: Offset(0, 4)),
+              BoxShadow(color: Color(0xFF9A5200), blurRadius: 0,
+                offset: Offset(0, 4)),
             ],
           ),
-          child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+          child: Stack(children: [
+            // Glossy top highlight, drawn only; label stays fully legible.
+            PositionedDirectional(
+              start: height * .18, end: height * .18, top: height * .07,
+              height: height * .34,
+              child: IgnorePointer(child: DecoratedBox(
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(height * .3),
+                  gradient: const LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [Color(0x66FFFFFF), Color(0x00FFFFFF)],
+                  ),
+                ),
+              )),
+            ),
+            Row(mainAxisAlignment: MainAxisAlignment.center, children: [
             Icon(Icons.play_arrow_rounded,
-              size: height * .58, color: const Color(0xFF5A1E81),
+              size: height * .62, color: const Color(0xFF5A1E81),
               shadows: const [Shadow(color: Colors.white70, blurRadius: 6)]),
             SizedBox(width: height * .035),
             Flexible(child: FittedBox(fit: BoxFit.scaleDown, child: Text(
@@ -55,12 +76,13 @@ class HomePlayButton extends StatelessWidget {
               maxLines: 1,
               style: TextStyle(
                 color: Colors.white, fontWeight: FontWeight.w900,
-                fontSize: height * .44,
+                fontSize: height * .48, letterSpacing: .4,
                 shadows: const [
                   Shadow(color: Color(0xFF6D2852), offset: Offset(1, 2), blurRadius: 3),
                 ],
               ),
             ))),
+            ]),
           ]),
         ),
       ),

@@ -74,6 +74,9 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   bool reduceMotion = false, soundEnabled = true, hapticsEnabled = true;
+  /// Wave-2 life effects (parallax/tilt/village aliveness) and the
+  /// low-end performance mode that thins them out. Presentation only.
+  bool lifeEffectsEnabled = true, lowEndMode = false;
   final Set<Object> _voiceAudioOwners={};
   bool get gameSoundEnabled=>soundEnabled&&_voiceAudioOwners.isEmpty;
   void holdVoiceAudio(Object owner){_voiceAudioOwners.add(owner);}
@@ -418,6 +421,8 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
       reduceMotion=prefs.getBool('puzzlequest.reduce_motion')??false;
       soundEnabled=prefs.getBool('puzzlequest.sound_enabled')??true;
       hapticsEnabled=prefs.getBool('puzzlequest.haptics_enabled')??true;
+      lifeEffectsEnabled=prefs.getBool('puzzlequest.life_effects_enabled')??true;
+      lowEndMode=prefs.getBool('puzzlequest.low_end_mode')??false;
       offlineGuest=prefs.getBool('puzzlequest.offline_guest')??false;
       selectedWorldId=prefs.getString('puzzlequest.selected_world')??'green_valley';
       selectedVillageId=prefs.getString('puzzlequest.selected_village');
@@ -512,6 +517,14 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> setHapticsEnabled(bool value) async {
     hapticsEnabled=value; notifyListeners();
     await (await SharedPreferences.getInstance()).setBool('puzzlequest.haptics_enabled',value);
+  }
+  Future<void> setLifeEffectsEnabled(bool value) async {
+    lifeEffectsEnabled=value; notifyListeners();
+    await (await SharedPreferences.getInstance()).setBool('puzzlequest.life_effects_enabled',value);
+  }
+  Future<void> setLowEndMode(bool value) async {
+    lowEndMode=value; notifyListeners();
+    await (await SharedPreferences.getInstance()).setBool('puzzlequest.low_end_mode',value);
   }
 
   Future<void> _authorize(Map<String, dynamic> response) async {
