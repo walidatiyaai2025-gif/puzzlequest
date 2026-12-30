@@ -125,7 +125,7 @@ jobs:
               m=json.loads(body)
               assert (m['git_sha'],m['from_version'],m['version'])==(os.environ['GITHUB_SHA'],'1.0.41','1.0.42')
               assert set(m['files'])==set(spec['files'])
-              assert m['migrations']==spec['migrations']==['2026_12_29_000001_create_daily_challenge','2026_12_29_000002_create_gameplay_analytics_events']
+              assert m['migrations']==spec['migrations']==[]
               assert m['dependencies']['composer']=='unchanged'
               for file,digest in m['files'].items():
                   assert hashlib.sha256(z.read('payload/'+file)).hexdigest()==digest
