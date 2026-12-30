@@ -98,6 +98,8 @@ final class Game {
     public function unlocked(int $uid,object $level): bool {
         $world=DB::table('worlds')->where('id',$level->world_id)->first();
         if(!$level->published||!$level->active_revision_id||!$world?->published)return false;
+        // Completed levels must remain replayable even if CMS relinks predecessor.
+        if(DB::table('progress')->where('user_id',$uid)->where('level_id',$level->id)->where('best_stars','>=',1)->exists())return true;
         // Published worlds are independent choices, not a single linear
         // campaign. World position is display ordering only.
         if(!$level->previous_level_id)return true;
@@ -135,7 +137,7 @@ final class Game {
                 $files[$f]=['url'=>secure_url('api/v1/content/'.$l->id.'/'.$rev->revision.'/'.$f),'sha256'=>$hash];
             }
             $previous=$l->previous_level_id?$levelById->get($l->previous_level_id):null;
-            $unlocked=$uid!==null&&(!$l->previous_level_id||($previous&&(
+            $unlocked=$uid!==null&&($progress->has($l->id)||!$l->previous_level_id||($previous&&(
                 $previous->world_id!==$l->world_id?(int)$l->position===1:$progress->has($previous->id))));
             $limit=self::standardTimeLimit((int)$v['piece_count']);
             $levels[]=['id'=>$l->id,'world_id'=>$l->world_id,'display_code'=>$l->display_code,

@@ -12,6 +12,45 @@ class PuzzleAdPolicy extends ChangeNotifier {
   static const productionBuildConfigured=
       bool.fromEnvironment('ADMOB_CONFIGURED',defaultValue:false);
 
+  /// Player-protection frequency caps. Server/admin settings may tighten
+  /// these, never loosen them: a misconfigured backend cannot turn the
+  /// game into an ad wall. Mirrored by `Ads::interstitialPolicy` in PHP
+  /// and pinned by `tools/contracts/test_pq_perf_ads_contract.py`.
+  static const minInterstitialMinutesFloor=8;
+  static const minInterstitialLevelsFloor=3;
+  static const maxInterstitialsPer30MinCeiling=3;
+  static const maxInterstitialsPerSessionCeiling=3;
+  static const maxInterstitialsPerDayCeiling=6;
+
+  /// Economy invariants: rewarded ads are always an optional shortcut,
+  /// never a gate. A reward exists only after Google's signed SSV callback
+  /// credits it server-side; the SDK reward event alone grants nothing.
+  /// Hints stay earnable without payment (starter grant, daily rewards,
+  /// missions, wheel, chests, optional rewarded ads) — no hint paywall.
+  static const rewardedAdsOptional=true;
+  static const rewardGrantRequiresSsv=true;
+  static const hintsEarnableWithoutPayment=true;
+  static const hintsPerRewardedAd=1;
+  static const maxRewardedHintsPerDay=20;
+
+  /// Clamp a server-supplied interstitial policy into the hard caps.
+  /// Missing/invalid values fall back to the protective defaults.
+  static ({int minMinutes,int minLevels,int maxThirtyMinutes})
+      clampInterstitialPolicy({num? minMinutes,num? minLevels,
+          num? maxThirtyMinutes}){
+    int bounded(num? value,int fallback,int low,int high)=>
+        (value==null||value.isNaN||value.isInfinite)
+            ?fallback:value.toInt().clamp(low,high).toInt();
+    return (
+      minMinutes:bounded(minMinutes,minInterstitialMinutesFloor,
+          minInterstitialMinutesFloor,120),
+      minLevels:bounded(minLevels,minInterstitialLevelsFloor,
+          minInterstitialLevelsFloor,50),
+      maxThirtyMinutes:bounded(maxThirtyMinutes,
+          maxInterstitialsPer30MinCeiling,0,maxInterstitialsPer30MinCeiling),
+    );
+  }
+
   bool bannerEnabled=true, rewardedEnabled=true, interstitialEnabled=true;
   bool productionLive=false;
   bool _consentReady=false;
@@ -115,9 +154,13 @@ class PuzzleAdPolicy extends ChangeNotifier {
       rewardedEnabled=settings['rewarded_enabled']==true;
       interstitialEnabled=settings['interstitial_enabled']==true;
       productionLive=settings['production_live']==true;
-      minMinutes=(settings['min_minutes'] as num?)?.toInt()??8;
-      minLevels=(settings['min_levels'] as num?)?.toInt()??3;
-      maxThirtyMinutes=(settings['max_30min'] as num?)?.toInt()??3;
+      final caps=clampInterstitialPolicy(
+        minMinutes:settings['min_minutes'] as num?,
+        minLevels:settings['min_levels'] as num?,
+        maxThirtyMinutes:settings['max_30min'] as num?);
+      minMinutes=caps.minMinutes;
+      minLevels=caps.minLevels;
+      maxThirtyMinutes=caps.maxThirtyMinutes;
       final raw=settings['units'];
       units=raw is Map?raw.map<String,String>((key,value)=>MapEntry('$key','$value'))
           :<String,String>{};

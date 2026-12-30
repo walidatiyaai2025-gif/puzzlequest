@@ -408,4 +408,29 @@ final class ReadPerformanceContractTest extends TestCase {
         $plan=\App\Services\Backups::retentionPlan($entries,['backups/8.pqb'],$now);
         $this->assertSame('recent_reserve',$plan['entries'][0]['reason']);
     }
+
+    public function test_hundred_piece_budget_bounds_pack_cache_and_downloads(): void {
+        $budget=PerformancePolicy::budget();
+        $this->assertSame([16,36,64,100],$budget['supported_piece_counts']);
+        $this->assertSame(100,$budget['max_piece_count']);
+        $this->assertSame(201,$budget['max_level_asset_count']);
+        $this->assertSame(1,$budget['max_concurrent_downloads']);
+        $this->assertSame(20*1024*1024,$budget['max_asset_bytes']);
+        $this->assertSame(12*1024*1024,$budget['max_level_pack_bytes']);
+        $this->assertSame(256*1024*1024,$budget['max_content_cache_bytes']);
+        // 960x960 master + 100 pieces at 128x128 RGBA.
+        $this->assertSame(10240000,PerformancePolicy::decodedBytesEstimate(100));
+        $this->assertLessThanOrEqual($budget['max_decoded_puzzle_bytes'],
+            PerformancePolicy::decodedBytesEstimate(100));
+        $this->assertTrue(PerformancePolicy::levelPackWithinBudget(100,12*1024*1024));
+        $this->assertFalse(PerformancePolicy::levelPackWithinBudget(100,12*1024*1024+1));
+        $this->assertFalse(PerformancePolicy::levelPackWithinBudget(144,1));
+        $this->assertTrue(PerformancePolicy::cacheWithinBudget(256*1024*1024));
+        $this->assertFalse(PerformancePolicy::cacheWithinBudget(256*1024*1024+1));
+        $this->assertFalse(PerformancePolicy::cacheWithinBudget(-1));
+        // The client payload carries the budget additively (schema v1).
+        $client=PerformancePolicy::client();
+        $this->assertSame(1,$client['schema_version']);
+        $this->assertSame($budget,$client['budget']);
+    }
 }

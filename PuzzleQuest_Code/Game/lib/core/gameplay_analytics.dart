@@ -29,17 +29,29 @@ class GameplayAnalytics {
         _idGenerator = idGenerator ?? (() => const Uuid().v4()),
         _clock = clock ?? DateTime.now;
 
+  /// Mirror of App\Services\GameplayAnalytics::EVENTS — keep both lists
+  /// identical (tools/contracts/test_pq_analytics_contract.py enforces
+  /// it). Taxonomy + funnel definitions: docs/qa/PQ_ANALYTICS_TAXONOMY.md.
   static const Set<String> allowedEvents = {
+    'session_start',
+    'session_end',
     'level_start',
     'level_complete',
     'level_abandon',
+    'hint_offered',
     'hint_used',
     'ad_shown',
     'ad_claimed',
     'wheel_spin',
+    'mission_completed',
     'mission_claim',
     'daily_challenge_start',
     'daily_challenge_complete',
+    'daily_challenge_abandon',
+    'streak_extended',
+    'streak_broken',
+    'village_visited',
+    'village_building_upgraded',
   };
 
   /// Mirror of the server property allowlist
@@ -50,11 +62,90 @@ class GameplayAnalytics {
     'world_id',
     'ad_kind',
     'mission_type',
+    'building_id',
   };
   static const Map<String, (int, int)> _intProperties = {
     'piece_count': (1, 1000),
     'duration_ms': (0, 86400000),
     'stars': (0, 3),
+    'progress_pct': (0, 100),
+    'streak_days': (0, 3650),
+    'previous_streak_days': (0, 3650),
+    'building_level': (0, 100),
+    'days_since_first_seen': (0, 3650),
+  };
+  static const Map<String, Set<String>> _enumProperties = {
+    'mission_period': {'daily', 'weekly', 'monthly', 'event'},
+    'hint_source': {'balance', 'ad', 'coins', 'free'},
+    'session_source': {
+      'cold_start',
+      'resume',
+      'notification',
+      'deep_link',
+      'unknown',
+    },
+  };
+
+  /// Per-event property allowlist, mirror of the server's
+  /// EVENT_PROPERTIES: a known property on the wrong event is dropped
+  /// here instead of poisoning the batch with a server 422.
+  static const Map<String, Set<String>> eventProperties = {
+    'session_start': {'days_since_first_seen', 'session_source', 'streak_days'},
+    'session_end': {'duration_ms', 'days_since_first_seen'},
+    'level_start': {'level_id', 'world_id', 'piece_count'},
+    'level_complete': {
+      'level_id',
+      'world_id',
+      'piece_count',
+      'duration_ms',
+      'stars',
+    },
+    'level_abandon': {
+      'level_id',
+      'world_id',
+      'piece_count',
+      'duration_ms',
+      'progress_pct',
+    },
+    'hint_offered': {'level_id', 'world_id', 'piece_count', 'hint_source'},
+    'hint_used': {
+      'level_id',
+      'world_id',
+      'piece_count',
+      'hint_source',
+      'progress_pct',
+    },
+    'ad_shown': {'ad_kind', 'level_id', 'world_id'},
+    'ad_claimed': {'ad_kind', 'level_id', 'world_id'},
+    'wheel_spin': <String>{},
+    'mission_completed': {'mission_type', 'mission_period'},
+    'mission_claim': {'mission_type', 'mission_period'},
+    'daily_challenge_start': {
+      'level_id',
+      'world_id',
+      'piece_count',
+      'streak_days',
+    },
+    'daily_challenge_complete': {
+      'level_id',
+      'world_id',
+      'piece_count',
+      'duration_ms',
+      'stars',
+      'streak_days',
+    },
+    'daily_challenge_abandon': {
+      'level_id',
+      'world_id',
+      'piece_count',
+      'duration_ms',
+      'progress_pct',
+      'streak_days',
+    },
+    'streak_extended': {'streak_days', 'previous_streak_days'},
+    'streak_broken': {'streak_days', 'previous_streak_days'},
+    'village_visited': {'world_id', 'building_id'},
+    'village_building_upgraded': {'world_id', 'building_id', 'building_level'},
   };
   static final RegExp _idPattern =
       RegExp(r'^[a-zA-Z0-9][a-zA-Z0-9_-]{0,95}$');
@@ -79,10 +170,19 @@ class GameplayAnalytics {
 
   int get queuedCount => _queue.length;
 
+  /// Drop anything outside the allowlists. Pass [event] to also enforce
+  /// the per-event allowlist (track/restore always do); without it only
+  /// the global property shapes are checked.
   static Map<String, dynamic> sanitizeProperties(
-      Map<String, dynamic> properties) {
+      Map<String, dynamic> properties,
+      [String? event]) {
+    final allowedForEvent =
+        event == null ? null : (eventProperties[event] ?? const <String>{});
     final clean = <String, dynamic>{};
     for (final entry in properties.entries) {
+      if (allowedForEvent != null && !allowedForEvent.contains(entry.key)) {
+        continue;
+      }
       final value = entry.value;
       if (_idProperties.contains(entry.key)) {
         if (value is String && _idPattern.hasMatch(value)) {
@@ -91,6 +191,10 @@ class GameplayAnalytics {
       } else if (_intProperties.containsKey(entry.key)) {
         final (min, max) = _intProperties[entry.key]!;
         if (value is int && value >= min && value <= max) {
+          clean[entry.key] = value;
+        }
+      } else if (_enumProperties.containsKey(entry.key)) {
+        if (value is String && _enumProperties[entry.key]!.contains(value)) {
           clean[entry.key] = value;
         }
       }
@@ -119,7 +223,8 @@ class GameplayAnalytics {
             event['properties'] = sanitizeProperties(
                 event['properties'] is Map
                     ? Map<String, dynamic>.from(event['properties'] as Map)
-                    : const {});
+                    : const {},
+                event['name'] as String);
             _queue.add(event);
           }
         }
@@ -162,7 +267,7 @@ class GameplayAnalytics {
       'id': _idGenerator(),
       'name': name,
       'occurred_at': _clock().toUtc().millisecondsSinceEpoch,
-      'properties': sanitizeProperties(properties),
+      'properties': sanitizeProperties(properties, name),
     });
     _trim();
     unawaited(_persist());
