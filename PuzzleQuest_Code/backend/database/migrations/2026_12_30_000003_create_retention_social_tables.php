@@ -16,7 +16,7 @@ use Illuminate\Support\Facades\Schema;
  */
 return new class extends Migration {
     public function up(): void {
-        Schema::create('player_retention', function (Blueprint $t) {
+        if (!Schema::hasTable('player_retention')) Schema::create('player_retention', function (Blueprint $t) {
             $t->foreignId('user_id')->primary()->constrained()->cascadeOnDelete();
             $t->unsignedTinyInteger('streak_freezes')->default(0);
             $t->unsignedTinyInteger('league_tier')->default(0);
@@ -28,7 +28,7 @@ return new class extends Migration {
         });
         // Only freeze/repair days are stored; real play days are derived
         // from completed attempts. One row per covered day, ever.
-        Schema::create('streak_days', function (Blueprint $t) {
+        if (!Schema::hasTable('streak_days')) Schema::create('streak_days', function (Blueprint $t) {
             $t->id();
             $t->foreignId('user_id')->constrained()->cascadeOnDelete();
             $t->date('day');
@@ -36,7 +36,7 @@ return new class extends Migration {
             $t->timestamp('created_at');
             $t->unique(['user_id', 'day']);
         });
-        Schema::create('season_claims', function (Blueprint $t) {
+        if (!Schema::hasTable('season_claims')) Schema::create('season_claims', function (Blueprint $t) {
             $t->id();
             $t->foreignId('user_id')->constrained()->cascadeOnDelete();
             $t->string('season', 32);
@@ -45,7 +45,7 @@ return new class extends Migration {
             $t->timestamp('created_at');
             $t->unique(['user_id', 'season', 'tier', 'track']);
         });
-        Schema::create('friend_gifts', function (Blueprint $t) {
+        if (!Schema::hasTable('friend_gifts')) Schema::create('friend_gifts', function (Blueprint $t) {
             $t->uuid('id')->primary();
             $t->foreignId('sender_id')->constrained('users')->cascadeOnDelete();
             $t->foreignId('recipient_id')->constrained('users')->cascadeOnDelete();
@@ -58,14 +58,14 @@ return new class extends Migration {
             $t->index(['recipient_id', 'state']);
             $t->index(['sender_id', 'recipient_id', 'created_at']);
         });
-        Schema::create('clubs', function (Blueprint $t) {
+        if (!Schema::hasTable('clubs')) Schema::create('clubs', function (Blueprint $t) {
             $t->uuid('id')->primary();
             $t->string('name', 60);
             $t->string('emblem', 16)->default('🏰');
             $t->foreignId('owner_id')->constrained('users')->cascadeOnDelete();
             $t->timestamps();
         });
-        Schema::create('club_members', function (Blueprint $t) {
+        if (!Schema::hasTable('club_members')) Schema::create('club_members', function (Blueprint $t) {
             $t->id();
             $t->uuid('club_id');
             $t->foreign('club_id')->references('id')->on('clubs')->cascadeOnDelete();
@@ -75,7 +75,7 @@ return new class extends Migration {
             $t->timestamps();
             $t->index('club_id');
         });
-        Schema::create('club_goal_claims', function (Blueprint $t) {
+        if (!Schema::hasTable('club_goal_claims')) Schema::create('club_goal_claims', function (Blueprint $t) {
             $t->id();
             $t->uuid('club_id');
             $t->foreign('club_id')->references('id')->on('clubs')->cascadeOnDelete();
@@ -86,7 +86,7 @@ return new class extends Migration {
         });
         // A share token is the player's consent to publish this snapshot;
         // it carries display stats only, never email or friend data.
-        Schema::create('share_card_tokens', function (Blueprint $t) {
+        if (!Schema::hasTable('share_card_tokens')) Schema::create('share_card_tokens', function (Blueprint $t) {
             $t->uuid('id')->primary();
             $t->foreignId('user_id')->constrained()->cascadeOnDelete();
             $t->char('token_hash', 64)->unique();

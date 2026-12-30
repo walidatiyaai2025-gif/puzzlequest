@@ -4,7 +4,6 @@ import 'package:puzzlequest_game/features/events/events_models.dart';
 import 'package:puzzlequest_game/features/profile/profile_models.dart';
 import 'package:puzzlequest_game/features/server_data/server_data.dart';
 import 'package:puzzlequest_game/features/shop/shop_models.dart';
-import 'package:puzzlequest_game/features/social/social_models.dart';
 
 void main() {
   group('shop catalog parser', () {
