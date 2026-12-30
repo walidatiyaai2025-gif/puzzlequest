@@ -288,9 +288,10 @@ class DailyChallengeView {
     // window around today (10 back, today, up to 3 ahead).
     final todayIndex = days.indexWhere((d) => d.isToday);
     if (todayIndex < 0) return days.sublist(days.length - 14);
-    final start = (todayIndex - 10).clamp(0, days.length);
-    final end = (todayIndex + 4).clamp(0, days.length);
-    return days.sublist(start, end);
+    // Prefer 10 back / today / 3 ahead, but extend the other side
+    // when today sits near an edge so the window always shows 14.
+    final start = (todayIndex - 10).clamp(0, days.length - 14);
+    return days.sublist(start, start + 14);
   }
 
   // --- Mission hooks --------------------------------------------------

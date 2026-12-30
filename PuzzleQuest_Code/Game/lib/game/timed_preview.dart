@@ -179,10 +179,13 @@ class _TimedPreviewState extends State<TimedPreview> with WidgetsBindingObserver
       color:widget.ghost?Colors.transparent:PQColors.surface,
       child:Padding(padding:const EdgeInsets.all(6),child:Column(children:[
         Row(mainAxisAlignment:MainAxisAlignment.spaceBetween,children:[
-          Text(label('معاينة الصورة','Image Preview'),
-            style:const TextStyle(fontSize:13,fontWeight:FontWeight.bold)),
-          Text(_countdownLabel(label),
-            style:const TextStyle(color:PQColors.gold,fontWeight:FontWeight.bold)),
+          Flexible(child:Text(label('معاينة الصورة','Image Preview'),
+            maxLines:1,overflow:TextOverflow.ellipsis,
+            style:const TextStyle(fontSize:13,fontWeight:FontWeight.bold))),
+          const SizedBox(width:8),
+          Flexible(child:Text(_countdownLabel(label),
+            maxLines:1,overflow:TextOverflow.ellipsis,textAlign:TextAlign.end,
+            style:const TextStyle(color:PQColors.gold,fontWeight:FontWeight.bold))),
         ]),
         Expanded(child:Stack(fit:StackFit.expand,children:[
           _previewImage(context),

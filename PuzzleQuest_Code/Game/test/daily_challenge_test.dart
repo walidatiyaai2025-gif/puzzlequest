@@ -188,10 +188,12 @@ void main() {
     });
     final days = view.calendarDays;
     expect(days.length, 14);
-    expect(days[10].dateUtc, '2026-12-29');
-    expect(days[10].status, 'today');
+    // Only 2 future days exist in December, so the 14-day window
+    // extends one extra day back and today sits at index 11.
+    expect(days[11].dateUtc, '2026-12-29');
+    expect(days[11].status, 'today');
     expect(days.first.status, 'completed'); // active
-    expect(days.last.status, 'upcoming'); // future, only 3 ahead
+    expect(days.last.status, 'upcoming'); // future, only 2 ahead
   });
 
   test('mission hooks parse progress, claimable and localized title', () {

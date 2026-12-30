@@ -281,7 +281,6 @@ class _RetentionHomeCardState extends State<RetentionHomeCard> {
               ),
           ],
         ),
-      ),
     );
   }
 
@@ -478,7 +477,11 @@ class _RetentionHomeCardState extends State<RetentionHomeCard> {
               child: Align(
                 alignment: AlignmentDirectional.centerStart,
                 widthFactor: 1,
-                child: content,
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: AlignmentDirectional.centerStart,
+                  child: content,
+                ),
               ),
             ),
           ),
@@ -653,7 +656,7 @@ class _RetentionHomeCardState extends State<RetentionHomeCard> {
     final hasProgress =
         progress != null && target != null && target > 0;
     final clamped = hasProgress
-        ? progress!.clamp(0, target!).toInt()
+        ? progress.clamp(0, target).toInt()
         : 0;
     final label = _t(
       'الصندوق الأسبوعي: $countdown'
@@ -693,7 +696,7 @@ class _RetentionHomeCardState extends State<RetentionHomeCard> {
                   if (hasProgress) ...[
                     const SizedBox(height: PQSpace.x1),
                     LinearProgressIndicator(
-                      value: clamped / target!,
+                      value: clamped / target,
                       minHeight: 6,
                       backgroundColor:
                           PQColors.muted.withValues(alpha: 0.25),
