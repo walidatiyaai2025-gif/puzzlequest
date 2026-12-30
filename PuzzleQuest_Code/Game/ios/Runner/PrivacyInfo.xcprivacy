@@ -13,16 +13,24 @@
   account id — hence UserID + ProductInteraction, Linked, purpose
   Analytics, Tracking=false. No device/advertising id is collected for
   analytics, and players can opt out in settings (queue deleted).
-  Tracking is declared because AdMob may use the IDFA for third-party
-  advertising after the ATT prompt; no tracking domains are listed here
-  because the app itself contacts no tracking domain directly (ad SDK
-  domains are declared in the SDK manifest). If App Store review asks,
-  add the AdMob domains from Google's current guidance at submission time.
+  ITMS-91064 fix (v1.2.26 build 35): NSPrivacyTracking=true with an
+  empty NSPrivacyTrackingDomains array is invalid. The app's own code
+  contacts no tracking domain, so the app-level flag is false and the
+  domain list stays empty. This does NOT mean the app does not track:
+  AdMob may use the IDFA for third-party advertising after the ATT
+  prompt, which is declared below (DeviceID, Tracking=true, purpose
+  ThirdPartyAdvertising) and in the Google Mobile Ads SDK's own
+  PrivacyInfo.xcprivacy (shipped inside the SDK since 11.2.0), which
+  carries Google's tracking domains. Do not copy Google's ad domains
+  into this file: iOS blocks listed domains when ATT is denied, which
+  would break non-personalised ads too. App Store Connect App Privacy
+  labels must still declare Device ID as used to track the user for
+  third-party advertising.
 -->
 <plist version="1.0">
 <dict>
 	<key>NSPrivacyTracking</key>
-	<true/>
+	<false/>
 	<key>NSPrivacyTrackingDomains</key>
 	<array/>
 	<key>NSPrivacyCollectedDataTypes</key>
