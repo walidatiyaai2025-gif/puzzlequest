@@ -12,12 +12,14 @@ final class AppAdsTxt {
         if (!preg_match('#^ca-app-pub-([0-9]{16})~[0-9]{10}$#D', AdConfiguration::ANDROID_APP_ID, $m)) {
             throw new \RuntimeException('The production AdMob App ID does not contain a valid publisher ID.');
         }
-        return 'google.com, pub-'.$m[1].", DIRECT, f08c47fec0942fa0\n";
+        return 'google.com, pub-'.$m[1].", DIRECT, f08c47fec0942fa0\nfacebook.com, ".AdConfiguration::META_APP_ID.", RESELLER, c3e20eee3f780d68\n";
     }
 
     public function content(): string {
         $stored = $this->settings->get('app_ads_txt');
-        return is_string($stored) && trim($stored) !== '' ? $stored : self::defaultContent();
+        $content=is_string($stored) && trim($stored) !== '' ? $stored : self::defaultContent();
+        $meta='facebook.com, '.AdConfiguration::META_APP_ID.', RESELLER, c3e20eee3f780d68';
+        return str_contains($content,$meta) ? $content : rtrim($content)."\n".$meta."\n";
     }
 
     public static function normalize(string $raw): string {

@@ -8,6 +8,16 @@ namespace App\Services;
  */
 final class AdConfiguration {
     public const ANDROID_APP_ID='ca-app-pub-3218037275900725~5247785686';
+    public const IOS_APP_ID='ca-app-pub-3218037275900725~7504901440';
+    public const META_APP_ID='2330544331679257';
+    public const DEFAULT_UNITS=[
+        'android_banner'=>'ca-app-pub-3218037275900725/8246172475',
+        'android_interstitial'=>'ca-app-pub-3218037275900725/7710985853',
+        'android_rewarded'=>'ca-app-pub-3218037275900725/2722383051',
+        'ios_banner'=>'ca-app-pub-3218037275900725/8847425787',
+        'ios_interstitial'=>'ca-app-pub-3218037275900725/5617104709',
+        'ios_rewarded'=>'ca-app-pub-3218037275900725/1677859691',
+    ];
     public const UNIT_FIELDS=[
         'android_banner','android_interstitial','android_rewarded',
         'ios_banner','ios_interstitial','ios_rewarded',
@@ -18,12 +28,13 @@ final class AdConfiguration {
             'banner_enabled'=>true,'interstitial_enabled'=>true,'rewarded_enabled'=>true,
             'min_minutes'=>8,'min_levels'=>3,'max_30min'=>3,
             'max_session'=>3,'max_utc_day'=>6,
-            'production_live'=>false,'units'=>[],
+            'production_live'=>false,'units'=>self::DEFAULT_UNITS,
         ];
         $saved=$this->settings->get('ad_monetization',[]);
         if(!is_array($saved))$saved=[];
         $merged=array_replace($defaults,$saved);
-        $merged['units']=is_array($merged['units'])?$merged['units']:[];
+        $savedUnits=is_array($merged['units'])?array_filter($merged['units'],fn($v)=>is_string($v)&&$v!==''):[];
+        $merged['units']=array_replace(self::DEFAULT_UNITS,$savedUnits);
         return $merged;
     }
     public function client(): array {

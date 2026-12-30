@@ -27,7 +27,10 @@ final class AdPolicyTest extends TestCase {
    $this->withSession(['admin_id'=>$owner,'admin_reauth_at'=>time()-601])->post('/admin/module/9',$request)->assertSessionHasErrors('reauth');
    $this->withSession(['admin_reauth_at'=>time()])->post('/admin/module/9',$request)->assertSessionHasErrors();
    app(\App\Services\Settings::class)->set('legal_approved',true);
-   $this->post('/admin/module/9',$request)->assertSessionHasErrors();
+   // Default production units are configured, so legal approval is the remaining gate.
+   $this->post('/admin/module/9',$request)->assertRedirect();
+   $this->assertTrue(app(AdConfiguration::class)->get()['production_live']);
+   $this->post('/admin/module/9',['action'=>'ad_live','live'=>'0','confirm'=>'1'])->assertRedirect();
    app(\App\Services\Settings::class)->set('ad_monetization',[
       'banner_enabled'=>true,'interstitial_enabled'=>false,'rewarded_enabled'=>false,
       'units'=>['android_banner'=>'ca-app-pub-3218037275900725/0123456789'],

@@ -8,7 +8,8 @@
     <uses-permission android:name="android.permission.SET_WALLPAPER"/>
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <application android:label="PuzzleQuest" android:name="${applicationName}"
-        android:icon="@mipmap/ic_launcher" android:usesCleartextTraffic="false">
+        android:icon="@mipmap/ic_launcher" android:usesCleartextTraffic="false"
+        android:networkSecurityConfig="@xml/network_security_config">
         <!-- Do not auto-register FCM or collect Firebase analytics before consent. -->
         <meta-data android:name="firebase_messaging_auto_init_enabled" android:value="false"/>
         <meta-data android:name="firebase_analytics_collection_enabled" android:value="false"/>

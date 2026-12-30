@@ -28,6 +28,8 @@ jobs:
           cp /tmp/profile.mobileprovision ~/Library/MobileDevice/Provisioning\ Profiles/
       - name: Build IPA
         working-directory: PuzzleQuest_Code/Game
+        env:
+          ADMOB_IOS_APP_ID: ${{ secrets.ADMOB_IOS_APP_ID || 'ca-app-pub-3218037275900725~7504901440' }}
         run: |
           flutter config --no-enable-swift-package-manager
           sed -i '' 's/DEVELOPMENT_TEAM = "";/DEVELOPMENT_TEAM = 392C4UMAJT;/g; s/CODE_SIGN_STYLE = Automatic;/CODE_SIGN_STYLE = Manual;/g' ios/Runner.xcodeproj/project.pbxproj
@@ -35,7 +37,18 @@ jobs:
           security cms -D -i /tmp/profile.mobileprovision > /tmp/profile.plist && /usr/libexec/PlistBuddy -c 'Print :Name' -c 'Print :TeamIdentifier:0' -c 'Print :Entitlements:application-identifier' -c 'Print :Entitlements:aps-environment' /tmp/profile.plist || true
           flutter pub get
           /usr/libexec/PlistBuddy -c "Add :ITSAppUsesNonExemptEncryption bool false" ios/Runner/Info.plist || true
-          flutter build ipa --release --export-options-plist=ios/ExportOptions.plist
+          # Production iOS ads: never ship Google's sample AdMob app ID or
+          # ADS_TEST_MODE defaults. ADMOB_IOS_APP_ID is the public AdMob
+          # iOS app ID (ca-app-pub-3218037275900725~NNNNNNNNNN) from the
+          # AdMob console, stored as a repo secret for workflow injection.
+          if ! printf '%s' "$ADMOB_IOS_APP_ID" | grep -Eq '^ca-app-pub-3218037275900725~[0-9]{10}$'; then
+            echo "::error::Missing/invalid ADMOB_IOS_APP_ID secret; create the PuzzleQuest iOS app in AdMob first"
+            exit 1
+          fi
+          /usr/libexec/PlistBuddy -c "Set :GADApplicationIdentifier $ADMOB_IOS_APP_ID" ios/Runner/Info.plist
+          flutter build ipa --release --export-options-plist=ios/ExportOptions.plist \
+            --dart-define=ADS_TEST_MODE=false \
+            --dart-define=ADMOB_CONFIGURED=true
       - name: Upload App Store
         env:
           KEY: ${{ secrets.APP_STORE_CONNECT_API_KEY }}

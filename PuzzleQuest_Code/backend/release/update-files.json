@@ -1,40 +1,19 @@
 {
-  "from_version": "1.0.40",
-  "version": "1.0.41",
+  "from_version": "1.0.41",
+  "version": "1.0.42",
   "php_min": "8.3.0",
   "deployment_layout": "cpanel_fixed_subdomain_v1",
   "include_bundled_art": false,
   "include_production_vendor": false,
   "vendor_delta": false,
   "files": [
-    "app/Http/Controllers/AnalyticsController.php",
-    "app/Http/Controllers/DailyChallengeController.php",
-    "app/Http/Controllers/GameController.php",
-    "app/Services/Ads.php",
-    "app/Services/DailyChallenge.php",
-    "app/Services/Game.php",
-    "app/Services/GameplayAnalytics.php",
-    "app/Services/Rewards.php",
-    "app/Services/Wheel.php",
-    "composer.lock",
-    "config/analytics.php",
-    "config/daily_challenge.php",
-    "config/puzzlequest.php",
-    "config/wheel.php",
-    "database/migrations/2026_12_29_000001_create_daily_challenge.php",
-    "database/migrations/2026_12_29_000002_create_gameplay_analytics_events.php",
-    "resources/product/APPROVED_PRODUCT_RULES.json",
-    "resources/views/admin/analytics.blade.php",
-    "routes/api.php",
-    "routes/console.php",
-    "routes/web.php"
+    "app/Services/AdConfiguration.php",
+    "app/Services/AppAdsTxt.php",
+    "config/puzzlequest.php"
   ],
-  "notes": "Wave1-3 monetization sync design daily iOS analytics",
+  "notes": "Meta Audience Network mediation defaults and app-ads.txt",
   "supported_from_versions": [
-    "1.0.40"
+    "1.0.41"
   ],
-  "migrations": [
-    "2026_12_29_000001_create_daily_challenge",
-    "2026_12_29_000002_create_gameplay_analytics_events"
-  ]
+  "migrations": []
 }

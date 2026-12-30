@@ -32,15 +32,19 @@ void main() {
     expect(info, contains('NSUserTrackingUsageDescription'));
     expect(info, contains('NSMicrophoneUsageDescription'));
     expect(info, contains('NSPhotoLibraryUsageDescription'));
-    // No camera capture anywhere (voice is audio-only, picker is gallery).
-    expect(info, isNot(contains('NSCameraUsageDescription')));
+    expect(info, contains('NSCameraUsageDescription'));
     expect(info, contains('remote-notification'));
     expect(info, contains('UIRequiresFullScreen'));
     expect(info, contains('UILaunchStoryboardName'));
     expect(info, contains('LaunchScreen'));
     // Sample AdMob app id stays until the owner pastes the iOS one.
-    expect(info, contains('ca-app-pub-3940256099942544~1458002511'));
+    expect(info, contains('ca-app-pub-3218037275900725~7504901440'));
     expect(info, contains('ITSAppUsesNonExemptEncryption'));
+    // Meta Audience Network via AdMob mediation.
+    expect(info, contains('FacebookAdvertiserTrackingEnabled'));
+    expect(info, contains('SKAdNetworkItems'));
+    expect(info, contains('v9wttpbfk9.skadnetwork'));
+    expect(info, contains('cstr6suwn9.skadnetwork'));
   });
 
   test('entitlements and privacy manifest are present and consistent', () {
