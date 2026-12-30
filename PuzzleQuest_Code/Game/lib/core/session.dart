@@ -182,6 +182,10 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
   int _mountedGameplayScreens=0;
   Object? _gameplayOwner;
   String? activeGameplayChallenge;
+  /// Current ScreenPage id, for the single-banner placement policy.
+  int currentScreenId=1;
+  void noteScreen(int id){if(id==currentScreenId)return;currentScreenId=id;
+    WidgetsBinding.instance.addPostFrameCallback((_){if(!_disposed)notifyListeners();});}
   Future<bool> Function()? _prepareGameplayExit;
   bool get gameplayMounted=>_mountedGameplayScreens>0;
   bool get foreground=>_foreground;

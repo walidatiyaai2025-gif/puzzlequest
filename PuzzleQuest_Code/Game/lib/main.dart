@@ -14,6 +14,7 @@ import 'widgets/pq_widgets.dart';
 import 'widgets/app_footer_banner.dart';
 import 'widgets/persistent_banner_layout.dart';
 import 'core/ad_policy.dart';
+import 'core/banner_placement.dart';
 import 'core/ads_service.dart';
 import 'core/audio_service.dart';
 import 'core/orientation.dart';
@@ -51,6 +52,7 @@ class PuzzleQuestApp extends StatefulWidget {
 }
 
 class _PuzzleQuestAppState extends State<PuzzleQuestApp> with WidgetsBindingObserver {
+  final _bannerKey = GlobalKey<AppFooterBannerState>();
   bool _appUpdateStarted=false,_updateChecking=false,_updatePolicyFailed=false;
   bool _updateRequired=false,_showingChallengeRequest=false;
   String _appStoreUrl='';
@@ -489,9 +491,24 @@ class _PuzzleQuestAppState extends State<PuzzleQuestApp> with WidgetsBindingObse
           if(mounted)_openFriendInvite();
         });
       }
-      final showFooterBanner = session.ready && session.authenticated &&
-          session.activeGameplayChallenge==null && !session.offline && PuzzleAdPolicy.instance.bannerEnabled &&
+      final placement = session.ready
+          ? resolveBannerPlacement(
+              screenId: session.currentScreenId,
+              practiceMode: session.practiceMode,
+              removeAdsOwned: PuzzleAdPolicy.instance.removeAdsOwned,
+              bannerEnabled: PuzzleAdPolicy.instance.bannerEnabled,
+              authenticated: session.authenticated,
+              offline: session.offline,
+              liveChallenge: session.activeGameplayChallenge != null,
+            )
+          : null;
+      final showBanner = placement != null && placement.visible &&
           PuzzleAdPolicy.instance.unit('banner') != null;
+      // One persistent banner instance, repositioned header/footer by
+      // policy; the GlobalKey preserves its loaded ad across the move.
+      final banner = showBanner
+          ? AppFooterBanner(key: _bannerKey, session: session)
+          : null;
       return MaterialApp(
     navigatorKey:_navigator,
     title:'PuzzleQuest',debugShowCheckedModeBanner:false,
@@ -510,7 +527,8 @@ class _PuzzleQuestAppState extends State<PuzzleQuestApp> with WidgetsBindingObse
       child:Stack(children:[
         PersistentBannerLayout(
           body:PQBackdrop(child:child??const SizedBox()),
-          footer:showFooterBanner ? AppFooterBanner(session:session) : null,
+          header: placement?.position == BannerPosition.header ? banner : null,
+          footer: placement?.position == BannerPosition.footer ? banner : null,
         ),
         // Guide bubble above routes, below the mandatory-update overlay.
         GuideOverlay(session:session),

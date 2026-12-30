@@ -460,6 +460,7 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
   }
   String _title()=>s.arabic?_screenTitles[id]![0]:_screenTitles[id]![1];
   @override Widget build(BuildContext context){
+    s.noteScreen(id);
     if (id == 1) return _blocking(Scaffold(body: SafeArea(child: _splash())));
     if (id == 2) {
       return _blocking(Scaffold(

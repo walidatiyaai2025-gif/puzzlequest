@@ -6,6 +6,7 @@ import 'package:google_mobile_ads/google_mobile_ads.dart';
 
 import '../core/banner_config.dart';
 import '../core/banner_lifecycle.dart';
+import '../core/banner_placement.dart';
 import '../core/ad_policy.dart';
 import '../core/session.dart';
 
@@ -54,7 +55,7 @@ class AppFooterBannerState extends State<AppFooterBanner> with WidgetsBindingObs
     WidgetsBinding.instance.addObserver(this);
     _remote = BannerRemoteConfig(widget.fetchConfigForTest ??
         () => widget.session.api.get('ads/config'));
-    _policyPoll = Timer.periodic(const Duration(minutes: 2),
+    _policyPoll = Timer.periodic(BannerPlacement.policyPollInterval,
         (_) => unawaited(_refreshConfig()));
   }
 
@@ -240,7 +241,7 @@ class AppFooterBannerState extends State<AppFooterBanner> with WidgetsBindingObs
             }
             _rotation?.cancel();
             // Proactive refresh leaves the old widget mounted until success.
-            _rotation = Timer(const Duration(minutes: 9),
+            _rotation = Timer(BannerPlacement.refreshInterval,
                 () => unawaited(_load()));
           },
           onAdFailedToLoad: (failed, error) {
