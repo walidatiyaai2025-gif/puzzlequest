@@ -52,8 +52,9 @@ void main() {
     // App code contacts no tracking domain; AdMob declares tracking in
     // its own SDK manifest + DeviceID type below.
     expect(privacy, contains('<key>NSPrivacyTracking</key>\n\t<false/>'));
-    expect(privacy,
-        contains('<key>NSPrivacyTrackingDomains</key>\n\t<array/>'));
+    // Main (93be3d0) omits NSPrivacyTrackingDomains entirely with
+    // tracking=false; do not re-add the empty array.
+    expect(privacy, isNot(contains('NSPrivacyTrackingDomains')));
     expect(privacy, contains('NSPrivacyCollectedDataTypeDeviceID'));
     expect(privacy,
         contains('NSPrivacyCollectedDataTypePurposeThirdPartyAdvertising'));

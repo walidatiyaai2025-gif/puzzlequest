@@ -305,10 +305,14 @@ class _TiltCardState extends State<TiltCard>
         setState(() => _tilt = Offset(nx, ny));
       }
 
-      final matrix = Matrix4.identity()
-        ..setEntry(3, 2, 0.0012)
-        ..rotateX(-_tilt.dy * widget.maxTilt)
-        ..rotateY(_tilt.dx * widget.maxTilt);
+      // Resting card is exactly identity (no perspective entry), so it
+      // paints pixel-identical to the untilted card.
+      final matrix = _tilt == Offset.zero
+          ? Matrix4.identity()
+          : (Matrix4.identity()
+            ..setEntry(3, 2, 0.0012)
+            ..rotateX(-_tilt.dy * widget.maxTilt)
+            ..rotateY(_tilt.dx * widget.maxTilt));
       return Listener(
         behavior: HitTestBehavior.translucent,
         onPointerDown: (event) {

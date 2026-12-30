@@ -141,13 +141,13 @@ class _AnimatedLogoIntroState extends State<AnimatedLogoIntro>
                 final t = _noMotion ? 1.0 : _assemble.value;
                 final titleT =
                     Curves.easeOut.transform(((t - 0.45) / 0.35).clamp(0.0, 1.0));
-                // Scale down instead of overflowing when the splash
-                // panel is shorter than mark + title.
+                // Scale down as a unit in short splash panels instead of
+                // overflowing the fixed-size mark + title column.
                 return FittedBox(
                   fit: BoxFit.scaleDown,
                   child: Column(
-                  mainAxisSize: MainAxisSize.min,
                   mainAxisAlignment: MainAxisAlignment.center,
+                  mainAxisSize: MainAxisSize.min,
                   children: [
                     ExcludeSemantics(
                       child: CustomPaint(

@@ -13,19 +13,16 @@
   account id — hence UserID + ProductInteraction, Linked, purpose
   Analytics, Tracking=false. No device/advertising id is collected for
   analytics, and players can opt out in settings (queue deleted).
-  ITMS-91064: NSPrivacyTracking=false with empty domains is the valid
-  app-level pair — the app itself contacts no tracking domain. AdMob
-  ships its own manifest/domains; copying them here would make iOS block
-  them on ATT denial and break non-personalised ads. DeviceID below
-  stays Tracking=true / Third-Party Advertising, and App Store Connect
-  labels must declare Device ID as Used to Track You.
+  NSPrivacyTracking is false at app level because the app itself contacts
+  no tracking domain directly; AdMob may use the IDFA for third-party
+  advertising after the ATT prompt and declares its tracking domains in
+  the SDK's own privacy manifest. Apple ITMS-91064 rejects true with an
+  empty NSPrivacyTrackingDomains list, so the domains key is omitted.
 -->
 <plist version="1.0">
 <dict>
 	<key>NSPrivacyTracking</key>
 	<false/>
-	<key>NSPrivacyTrackingDomains</key>
-	<array/>
 	<key>NSPrivacyCollectedDataTypes</key>
 	<array>
 		<dict>

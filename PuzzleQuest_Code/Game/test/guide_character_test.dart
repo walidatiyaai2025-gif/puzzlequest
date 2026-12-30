@@ -304,19 +304,12 @@ void main() {
           ),
         );
 
-    // maybeShow completes via a queued microtask; awaiting it directly
-    // in the FakeAsync zone deadlocks (microtasks only flush on pump).
-    Future<void> showTip(WidgetTester tester, Future<bool> shown) async {
-      await tester.pump();
-      expect(await shown, isTrue);
-    }
-
     testWidgets('Arabic welcome bubble, RTL anchored, dismissible',
         (tester) async {
       initFixture();
       await tester.pumpWidget(host());
       expect(find.byKey(const ValueKey('guide-tip-dismiss')), findsNothing);
-      await showTip(tester, tips.maybeShow(context: GuideContext.welcome, guideEnabled: true));
+      await tester.runAsync(() => tips.maybeShow(context: GuideContext.welcome, guideEnabled: true));
       await tester.pump();
       expect(find.textContaining('أهلًا بيك'), findsOneWidget);
       expect(find.byType(GuideMascot), findsOneWidget);
@@ -334,7 +327,7 @@ void main() {
       initFixture();
       session.arabic = false;
       await tester.pumpWidget(host(rtl: false));
-      await showTip(tester, tips.maybeShow(context: GuideContext.win, guideEnabled: true));
+      await tester.runAsync(() => tips.maybeShow(context: GuideContext.win, guideEnabled: true));
       await tester.pump();
       expect(find.textContaining('Well done'), findsOneWidget);
       final mascot = tester.getCenter(find.byType(GuideMascot));
@@ -347,7 +340,7 @@ void main() {
       initFixture();
       var acted = false;
       await tester.pumpWidget(host());
-      await showTip(tester, tips.maybeShow(
+      await tester.runAsync(() => tips.maybeShow(
         context: GuideContext.wheelReady,
         guideEnabled: true,
         onAction: () => acted = true,
@@ -364,7 +357,7 @@ void main() {
         (tester) async {
       initFixture();
       await tester.pumpWidget(host());
-      await showTip(tester, tips.maybeShow(context: GuideContext.win, guideEnabled: true));
+      await tester.runAsync(() => tips.maybeShow(context: GuideContext.win, guideEnabled: true));
       await tester.pump();
       expect(session.guideEnabled, isTrue);
       await tester.tap(find.byKey(const ValueKey('guide-tip-hide')));
@@ -381,7 +374,7 @@ void main() {
     testWidgets('auto-dismisses after its window', (tester) async {
       initFixture();
       await tester.pumpWidget(host());
-      await showTip(tester, tips.maybeShow(context: GuideContext.win, guideEnabled: true));
+      await tester.runAsync(() => tips.maybeShow(context: GuideContext.win, guideEnabled: true));
       await tester.pump();
       expect(find.textContaining('برافو'), findsOneWidget);
       await tester.pump(const Duration(seconds: 9));
