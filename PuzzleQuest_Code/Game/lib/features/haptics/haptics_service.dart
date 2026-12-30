@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../core/haptics_defaults.dart';
 import 'haptic_pattern.dart';
 
 /// PuzzleQuest haptics service (mega wave, worker 1/10).
@@ -26,7 +27,9 @@ import 'haptic_pattern.dart';
 /// Settings reuse the existing session keys so the current settings screen
 /// keeps working: `puzzlequest.haptics_enabled` (toggle) and
 /// `puzzlequest.reduce_motion` (softening). Intensity is new:
-/// `puzzlequest.haptics_intensity` (double 0..1, default 1.0).
+/// `puzzlequest.haptics_intensity` (double 0..1, default 0.6 —
+/// canonical value in `core/haptics_defaults.dart`, shared with the
+/// settings feature; do not re-declare it here).
 
 /// Sends one pattern to the native handler. Returns true when handled.
 /// Injectable for tests; the default talks to `puzzlequest/haptics`.
@@ -52,11 +55,11 @@ class HapticsService extends ChangeNotifier {
 
   static const MethodChannel _channel = MethodChannel('puzzlequest/haptics');
 
-  // SharedPreferences keys. The first two already exist in PuzzleSession;
-  // intensity is introduced by this feature.
-  static const String enabledKey = 'puzzlequest.haptics_enabled';
-  static const String reduceMotionKey = 'puzzlequest.reduce_motion';
-  static const String intensityKey = 'puzzlequest.haptics_intensity';
+  // SharedPreferences keys + defaults: single source of truth in
+  // core/haptics_defaults.dart (polish wave unification).
+  static const String enabledKey = PqHapticsDefaults.enabledKey;
+  static const String reduceMotionKey = PqHapticsDefaults.reduceMotionKey;
+  static const String intensityKey = PqHapticsDefaults.intensityKey;
 
   final HapticNativeInvoker _nativeInvoker;
   final HapticPulsePlayer _pulsePlayer;
@@ -69,9 +72,9 @@ class HapticsService extends ChangeNotifier {
   final NearSnapTracker nearSnapTracker = NearSnapTracker();
   final WheelTickTracker wheelTickTracker = WheelTickTracker();
 
-  bool _enabled = true;
-  double _intensity = 1.0;
-  bool _reducedMotion = false;
+  bool _enabled = PqHapticsDefaults.enabled;
+  double _intensity = PqHapticsDefaults.intensity;
+  bool _reducedMotion = PqHapticsDefaults.reducedMotion;
   bool _nativeAvailable = true;
   int _generation = 0;
 
@@ -94,12 +97,11 @@ class HapticsService extends ChangeNotifier {
   Future<void> loadSettings() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      _enabled = prefs.getBool(enabledKey) ?? true;
-      _reducedMotion = prefs.getBool(reduceMotionKey) ?? false;
-      final stored = prefs.getDouble(intensityKey);
-      _intensity = (stored != null && stored.isFinite)
-          ? stored.clamp(0.0, 1.0).toDouble()
-          : 1.0;
+      _enabled = prefs.getBool(enabledKey) ?? PqHapticsDefaults.enabled;
+      _reducedMotion =
+          prefs.getBool(reduceMotionKey) ?? PqHapticsDefaults.reducedMotion;
+      _intensity =
+          PqHapticsDefaults.normalizeIntensity(prefs.getDouble(intensityKey));
       notifyListeners();
     } catch (_) {
       // Defaults stay; haptics must never block startup.

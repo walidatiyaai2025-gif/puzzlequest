@@ -165,11 +165,11 @@ void main() {
       expect(service.intensity, 0.4);
     });
 
-    test('defaults: enabled, full intensity, no reduced motion', () async {
+    test('defaults: enabled, canonical 0.6 intensity, no reduced motion', () async {
       final service = build();
       await service.loadSettings();
       expect(service.enabled, isTrue);
-      expect(service.intensity, 1.0);
+      expect(service.intensity, 0.6);
       expect(service.reducedMotion, isFalse);
     });
 

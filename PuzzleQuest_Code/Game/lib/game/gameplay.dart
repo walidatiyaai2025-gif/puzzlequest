@@ -36,6 +36,8 @@ import '../core/guide_policy.dart';
 import '../widgets/guide_overlay.dart';
 import '../features/haptics/haptics.dart' as mega_haptics;
 import '../features/juice/juice.dart' as mega_juice;
+import '../features/variety/variety.dart' as variety;
+import '../features/onboarding/onboarding_policy.dart';
 
 class PuzzleGameplay extends StatefulWidget {
   const PuzzleGameplay({super.key, required this.level, required this.session,
@@ -138,6 +140,8 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
   /// Wave-3 guide stuck detection: last correct placement (or board
   /// ready). Only advances while actively playing; see _guideStuckCheck.
   DateTime? _guideLastPlacementAt;
+  /// Noor repeated-miss tip (docs/28): consecutive wrong drops.
+  int _noorWrongStreak=0;
   Timer? _guideStuckTimer;
   String? _error;
   int _elapsed=0;
@@ -359,6 +363,29 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
   // Combo points are never sent to the server or converted to currency.
   final mega_juice.JuiceController _juice=mega_juice.JuiceController();
   mega_juice.ComboState _combo=mega_juice.ComboState.idle;
+  // Gameplay variety (docs/29): server `variety` block from the attempt
+  // view; golden/mystery/adaptive are server-decided, display here only.
+  Map<String,dynamic> _varietyRaw={};
+  bool _varietyBusy=false,_stuckOfferVisible=false;
+  int _varietyLastPlacementMs=0,_varietyAssistsUsed=0;
+  variety.VarietyAttemptView get _varietyView{
+    final view=variety.VarietyAttemptView(
+      _varietyRaw.isEmpty?null:_varietyRaw);
+    if(!view.present||_journal==null)return view;
+    // Local placements may lead the last server ack: show real progress,
+    // but claiming still flushes sync and the server verifies threshold.
+    final local=_journal!.placed.length;
+    if(local<=view.mysteryPlaced)return view;
+    final raw=Map<String,dynamic>.of(_varietyRaw);
+    final mystery=Map<String,dynamic>.of(obj(raw['mystery']));
+    mystery['placed_pieces']=local;
+    mystery['claimable']=view.eligible&&!view.mysteryClaimed&&
+      view.mysteryThreshold>0&&local>=view.mysteryThreshold;
+    raw['mystery']=mystery;
+    if(view.goldenPieceId!=null)
+      raw['golden_placed']=_journal!.placed.contains(view.goldenPieceId);
+    return variety.VarietyAttemptView(raw);
+  }
   int _wrongShakeTrigger=0;
   mega_juice.LifeQuality get _juiceQuality=>lifeQualityOf(context,
     lifeEffectsEnabled:widget.session.lifeEffectsEnabled,
@@ -859,6 +886,10 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
           ?null:number(activeAttempt['time_limit_ms'],0)>0
             ?number(activeAttempt['time_limit_ms']):null;
         _extraTimeAds=number(activeAttempt['extra_time_ads']);
+        _varietyRaw=obj(activeAttempt['variety']);
+        _varietyAssistsUsed=variety.VarietyAttemptView(
+          _varietyRaw.isEmpty?null:_varietyRaw).assistsUsed;
+        _varietyLastPlacementMs=reconciled.elapsedMs;
         _paused=live||activeAttempt['state']=='paused';
         _skipAdsVerified=number(activeAttempt['skip_ads_verified']);
         _shufflesUsed=number(activeAttempt['shuffles_used']);
@@ -1152,6 +1183,8 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
       await _resolveClockExpiry(result);return;
     }
     _applyServerClock(result);
+    if(result['variety'] is Map&&mounted)
+      setState(()=>_varietyRaw=obj(result['variety']));
     final acknowledged=arr(result['placed_piece_ids']).map((x)=>'$x').toSet();
     final journal=_journal,id=_attemptId;
     if(journal==null||id==null)return;
@@ -1602,6 +1635,14 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
         });
         _juice.onWrong();
       }
+      // Noor repeated-miss tip (docs/28): three wrong drops in a row,
+      // hard-capped by noorTipMayShow; never in competitive play.
+      if(!_competitive&&++_noorWrongStreak>=3){
+        _noorWrongStreak=0;
+        unawaited(GuideTips.instance.maybeShowNoorTip(
+          context:NoorTipContext.repeatedMiss,
+          guideEnabled:widget.session.guideEnabled));
+      }
       return;
     }
     if(isDrag)_acceptedDragPiece=piece.id;
@@ -1618,6 +1659,24 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
       if(!widget.session.reduceMotion&&!_challenge)_flashBoard(Colors.greenAccent);
       if(_hintPieceId==piece.id)_hintPieceId=null;
       _guideLastPlacementAt=DateTime.now();
+      _noorWrongStreak=0;
+      // Noor near-complete tip (docs/28): last few pieces, capped
+      // once a day by noorTipMayShow; never in competitive play.
+      final noorRemaining=manifest.pieces.length-_journal!.placed.length;
+      if(!_competitive&&noorRemaining>0&&noorRemaining<=3){
+        unawaited(GuideTips.instance.maybeShowNoorTip(
+          context:NoorTipContext.nearComplete,
+          guideEnabled:widget.session.guideEnabled));
+      }
+      _varietyLastPlacementMs=_activeMs;
+      if(_stuckOfferVisible&&mounted)
+        setState(()=>_stuckOfferVisible=false);
+      if(!_competitive&&_varietyView.goldenPieceId==piece.id){
+        unawaited(mega_haptics.HapticsService.instance.sectionComplete());
+        _showSuccess(widget.session.tr(
+          '⭐ القطعة الذهبية! مكافأتها تُحسب عند إنهاء المرحلة',
+          '⭐ Golden piece! Its bonus lands when you finish'));
+      }
       if(_selected==piece.id)_selected=null;
       _savePartial();
       // Wave-2 life: haptic + placement sound on every correct piece,
@@ -1696,6 +1755,59 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
       }
     }
   }
+  Future<void> _claimMystery() async {
+    if(_varietyBusy||_attemptId==null||_competitive||_practice||
+        _offlineTicket)return;
+    setState(()=>_varietyBusy=true);
+    try{
+      // Server verifies placed count: flush queued placements first.
+      await _retryPendingSave();
+      final result=await widget.session.api.post(
+        'attempts/$_attemptId/variety/mystery/claim');
+      await widget.session.refreshPlayer();
+      final view=await widget.session.api.get('attempts/$_attemptId');
+      if(!mounted)return;
+      setState(()=>_varietyRaw=obj(view['variety']));
+      final reward=obj(obj(result['reward'])['delta']);
+      _showSuccess(widget.session.tr(
+        '🎁 صندوق المفاجآت: +${number(reward['coins'])} عملة'
+          '${number(reward['hints'])>0?' و+${number(reward['hints'])} تلميح':''}'
+          '${number(reward['shuffle_uses'])>0?' و+${number(reward['shuffle_uses'])} خلطة':''}',
+        '🎁 Mystery box: +${number(reward['coins'])} coins'
+          '${number(reward['hints'])>0?', +${number(reward['hints'])} hint':''}'));
+    }catch(e){_showError(e);}
+    finally{if(mounted)setState(()=>_varietyBusy=false);}
+  }
+  Future<void> _varietyAssist(String kind) async {
+    if(_varietyBusy||_attemptId==null)return;
+    setState(()=>_varietyBusy=true);
+    try{
+      await _retryPendingSave();
+      final result=await widget.session.api.post(
+        'attempts/$_attemptId/variety/assist',{'kind':kind});
+      if(!mounted)return;
+      _varietyAssistsUsed++;
+      _varietyLastPlacementMs=_activeMs;
+      setState(()=>_stuckOfferVisible=false);
+      if(kind=='hint'&&result['piece_id']!=null){
+        setState(()=>_hintPieceId='${result['piece_id']}');
+        _showSuccess(widget.session.tr(
+          '💡 تلميح مجاني: القطعة المتوهجة مكانها هناك',
+          '💡 Free hint: the glowing piece belongs there'));
+      }else if(kind=='tray'){
+        final order=arr(result['tray_order']).map((e)=>'$e').toList();
+        if(order.isNotEmpty)setState(()=>_trayOrder=order);
+        _savePartial();
+        _showSuccess(widget.session.tr(
+          '🧩 رتّبنا الصينية: قطع الحواف أولًا',
+          '🧩 Tray sorted: edge pieces first'));
+      }
+    }catch(e){
+      // Server said not stuck / exhausted / cooldown: hide quietly.
+      if(mounted)setState(()=>_stuckOfferVisible=false);
+      _varietyLastPlacementMs=_activeMs;
+    }finally{if(mounted)setState(()=>_varietyBusy=false);}
+  }
   /// Guide stuck tip: fires once the player has actively played for
   /// [GuideConfig.stuckAfter] without a correct placement. Paused,
   /// loading, backgrounded, ad-watching or finished time never counts:
@@ -1703,6 +1815,18 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
   /// never grants a hint or touches server state.
   void _guideStuckCheck(){
     if(!mounted||_competitive)return;
+    // Adaptive difficulty offer (docs/29): local timing only prompts;
+    // the server re-verifies stuck-ness, cap and cooldown on assist.
+    if(!_practice&&!_offlineTicket&&!_paused&&!_terminal&&!_finished&&
+        !_loading&&_error==null&&_gameForeground&&!_stuckOfferVisible&&
+        _varietyView.eligible&&
+        _varietyAssistsUsed<_varietyView.assistsMax&&
+        variety.varietyStuckDue(
+          sinceLastPlacementMs:_activeMs-_varietyLastPlacementMs,
+          placed:_journal?.placed.length??0,
+          pieceCount:_manifest?.pieces.length??0)){
+      setState(()=>_stuckOfferVisible=true);
+    }
     final now=DateTime.now();
     final activelyPlaying=!_loading&&_error==null&&!_paused&&!_terminal&&
       !_localComplete&&!_finished&&!_watchingAd&&!_waitingLiveStart&&
@@ -2126,6 +2250,15 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
             : _paused ? PQTimerState.paused : PQTimerState.running,
           label:s.tr('الوقت المتبقي','Time remaining'))),
       ])),
+      if(!_competitive&&!_practice&&!_offlineTicket)
+        variety.VarietyBanner(view:_varietyView,arabic:s.arabic,
+          busy:_varietyBusy,onClaimMystery:()=>unawaited(_claimMystery())),
+      if(_stuckOfferVisible)
+        variety.VarietyStuckOffer(arabic:s.arabic,busy:_varietyBusy,
+          onHint:()=>unawaited(_varietyAssist('hint')),
+          onTray:()=>unawaited(_varietyAssist('tray')),
+          onDismiss:(){_varietyLastPlacementMs=_activeMs;
+            setState(()=>_stuckOfferVisible=false);}),
       Expanded(child:LayoutBuilder(builder:(ctx,constraints){
         final width = math.max(1.0, math.min(constraints.maxWidth - 8, constraints.maxHeight - 4));
         return Center(child:SizedBox(width:width,height:width,child:LayoutBuilder(builder:(boardContext,box){
@@ -2297,7 +2430,13 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
               opacity:_returningPiece==piece.id?0
                 :(highlightIds!=null&&!highlightIds.contains(piece.id))?0.32:1,
               child:Container(
-                decoration:(highlightIds?.contains(piece.id)??false)
+                decoration:(_varietyView.goldenPieceId==piece.id&&
+                    !_competitive)
+                  ?BoxDecoration(borderRadius:BorderRadius.circular(12),
+                    border:Border.all(color:PQColors.gold,width:3.5),
+                    boxShadow:const [BoxShadow(color:PQColors.gold,
+                      blurRadius:12,spreadRadius:1)])
+                  :(highlightIds?.contains(piece.id)??false)
                   ?BoxDecoration(borderRadius:BorderRadius.circular(12),
                     border:Border.all(color:PQColors.gold,width:2.5)):null,
                 child:SizedBox(width:78,height:76,child:PQPuzzlePieceView(

@@ -13,6 +13,16 @@ class PuzzleAdPolicy extends ChangeNotifier {
       bool.fromEnvironment('ADMOB_CONFIGURED',defaultValue:false);
 
   bool bannerEnabled=true, rewardedEnabled=true, interstitialEnabled=true;
+  /// Server entitlement: banner/interstitial off forever; opt-in
+  /// rewarded ads stay available by the player's own choice.
+  bool removeAdsOwned=false;
+  void applyMonetizationState(Map<String,dynamic> state){
+    final removeAds=state['remove_ads'];
+    final owned=removeAds is Map && removeAds['owned']==true;
+    if(owned!=removeAdsOwned){removeAdsOwned=owned;
+      // May be called during a build (shop/home render): defer notify.
+      Future.microtask(notifyListeners);}
+  }
   bool productionLive=false;
   bool _consentReady=false;
   bool privacyOptionsRequired=false;
@@ -72,6 +82,7 @@ class PuzzleAdPolicy extends ChangeNotifier {
     await done.future.timeout(const Duration(seconds:40));
   }
   String? unit(String format){
+    if(removeAdsOwned && format!='rewarded')return null;
     if(!canServe)return null;
     final android=defaultTargetPlatform==TargetPlatform.android;
     if(testMode){
@@ -107,7 +118,7 @@ class PuzzleAdPolicy extends ChangeNotifier {
     _refreshTask=task;return task;
   }
   Future<void> _refresh(ApiClient api,String? bearer,int epoch) async {
-    if(bearer==null){productionLive=false;units={};notifyListeners();return;}
+    if(bearer==null){productionLive=false;units={};removeAdsOwned=false;notifyListeners();return;}
     try{
       final settings=await api.get('ads/config');
       if(epoch!=_refreshEpoch||api.token!=bearer)return;

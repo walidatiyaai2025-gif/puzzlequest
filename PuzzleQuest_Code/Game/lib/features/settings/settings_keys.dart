@@ -1,3 +1,5 @@
+import '../../core/haptics_defaults.dart';
+
 /// Canonical SharedPreferences keys for every player-facing setting.
 ///
 /// Keys marked "existing" are already read/written by
@@ -27,7 +29,7 @@ abstract final class PqSettingsKeys {
   static const String sfxVolume =
       'puzzlequest.sfx_volume'; // double 0..1, default 0.9
   static const String hapticsEnabled =
-      'puzzlequest.haptics_enabled'; // bool, default true
+      PqHapticsDefaults.enabledKey; // bool, default true
   static const String lifeEffectsEnabled =
       'puzzlequest.life_effects_enabled'; // bool, default true
   static const String lowEndMode =
@@ -38,8 +40,9 @@ abstract final class PqSettingsKeys {
       'puzzlequest.analytics_enabled'; // bool, default true
 
   // --- New keys (mega wave 10). ---
-  /// double 0.0..1.0, default 0.6. Worker-1: see class doc.
-  static const String hapticsIntensity = 'puzzlequest.haptics_intensity';
+  /// double 0.0..1.0, default 0.6 (PqHapticsDefaults.intensity,
+  /// the single source shared with HapticsService).
+  static const String hapticsIntensity = PqHapticsDefaults.intensityKey;
 
   /// String: 'low' | 'medium' | 'high', default 'medium'. Mirrored to the
   /// legacy [lowEndMode] bool (low => true, otherwise false) on write.

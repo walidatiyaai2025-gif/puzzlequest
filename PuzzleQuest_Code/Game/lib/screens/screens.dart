@@ -47,6 +47,9 @@ import '../features/shop/shop.dart' as mega_shop;
 import '../features/social/social.dart' as mega_social;
 import '../features/events/events.dart' as mega_events;
 import '../features/settings/settings.dart' as mega_settings;
+import '../features/onboarding/onboarding.dart' as onboarding;
+import '../features/variety/variety.dart' as variety;
+import '../features/polish/polish.dart' as polish;
 import '../core/content.dart';
 import '../core/studio_artwork.dart';
 import 'dart:typed_data';
@@ -93,6 +96,7 @@ const _screenTitles=<int, List<String>>{
   43:['عجلة الحظ اليومية','Daily Wheel'],44:['تحدي اليوم','Daily Challenge'],
   45:['خريطة الرحلة','Journey Map'],46:['ملفي','My Profile'],
   47:['المتجر الجديد','New Shop'],48:['المجتمع','Community'],
+  51:['ألبوم الملصقات والقرية','Sticker Album & Village'],
   49:['الفعاليات','Events'],50:['الإعدادات الجديدة','New Settings'],
 };
 
@@ -240,7 +244,7 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
   bool _megaSettingsLoaded=false;
   // Wheel/daily home state: these fetch keys are not in Session's safe
   // cache set, so the integrator keeps the last server response here.
-  Map<String,dynamic> _megaWheelState={},_megaDailyState={};
+  Map<String,dynamic> _megaWheelState={},_megaDailyState={},_varietyState={},_monetizationState={};
   late final PageController _homeScenePages;
   late final PageController _homeCollectionPages;
   late final PageController _collectionWorldPages;
@@ -629,6 +633,7 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
     case 48:return _megaSocial();
     case 49:return _megaEvents();
     case 50:return _megaSettingsScreen();
+    case 51:return variety.VarietyScreen(session:s);
     default:return PQEmpty(text:_title());
   }}
   // ---- MEGA screens (cases 45-50, docs/20-27) ----
@@ -803,6 +808,10 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
       offline:s.offline,
       onAccountTap:()=>unawaited(_navigate(26)),
       onPrivacyTap:()=>unawaited(_navigate(28)),
+      // Replay the interactive tutorial with Noor from Settings.
+      onReplayTutorial:()=>unawaited(onboarding.openOnboarding(context,
+        arabic:s.arabic,reduceMotion:s.reduceMotion,
+        lowEndMode:s.lowEndMode,replay:true)),
       // Cache clearing deferred: null disables it rather than risking
       // account/progress data (docs/27 contract).
       onClearCache:null);
@@ -1158,6 +1167,9 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
       setState((){
         if(key=='wheel-home')_megaWheelState=data;
         if(key=='daily-home')_megaDailyState=data;
+        if(key=='variety-home')_varietyState=data;
+        if(key=='monetization-home'){_monetizationState=data;
+          PuzzleAdPolicy.instance.applyMonetizationState(data);}
       });
     },onError:(Object _) {}));
   }
@@ -1168,6 +1180,14 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
       avatar:Icon(icon,size:18,color:PQColors.gold),
       label:Text(label,maxLines:1),
       onPressed:()=>unawaited(go())));
+  String _varietyHomeLabel(){
+    final summary=variety.VarietyHomeSummary(_varietyState);
+    final base=s.tr('ألبوم الملصقات','Sticker Album');
+    if(!summary.enabled)return base;
+    if(summary.hasClaimable)
+      return '$base 🎁${summary.claimableWorlds}';
+    return '$base ${summary.stickersOwned}/${summary.stickersTotal} ⭐${summary.totalStars}';
+  }
   Widget _megaEntryRow(String activeWorld)=>SizedBox(height:46,
     child:ListView(scrollDirection:Axis.horizontal,
       padding:const EdgeInsets.symmetric(horizontal:12,vertical:4),
@@ -1180,6 +1200,8 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
         _megaEntry(Icons.event_rounded,s.tr('الفعاليات','Events'),()=>_navigate(49)),
         _megaEntry(Icons.tune_rounded,s.tr('الإعدادات','Settings'),()=>_navigate(50)),
         _megaEntry(Icons.collections_rounded,s.tr('المجموعة','Collections'),()=>_navigate(9)),
+        _megaEntry(Icons.auto_awesome_rounded,
+          _varietyHomeLabel(),()=>_navigate(51)),
       ]));
 
   /// MEGA home (docs/19): «لما افتح ال application احس ان الدنيا اختلفت».
@@ -1195,6 +1217,8 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
     _kickHomeQuery('wheel-home','rewards/wheel');
     _kickHomeQuery('daily-home','daily-challenge');
     _kickHomeQuery('missions','missions');
+    _kickHomeQuery('variety-home','variety/state');
+    _kickHomeQuery('monetization-home','monetization/state');
     final future=s.authenticated&&!s.offline
       ?_queries.putIfAbsent('collections',()=>s.fetch('collections','collections'))
       :null;
@@ -1230,6 +1254,9 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
             when:true,onAction:(){if(mounted)unawaited(_navigate(44));}),
         SizedBox(height:math.max(17,22*scale),
           child:_recentActivityTicker(scale)),
+        mega_shop.MonetizationHomeBanner(
+          state:mega_shop.MonetizationState.fromJson(_monetizationState),
+          onTap:()=>unawaited(_navigate(11))),
         Expanded(child:mega_home.MegaHomeScreen(
           player:mega_home.MegaHomePlayer(
             name:s.displayName,
@@ -1284,6 +1311,10 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
           onMissionsTap:()=>unawaited(_navigate(8)),
           onStreakTap:()=>unawaited(_navigate(43)),
           onWalletTap:()=>unawaited(_navigate(41)),
+          // Tapping Noor on home resumes/replays her tutorial.
+          onNoorTap:()=>unawaited(onboarding.openOnboarding(context,
+            arabic:s.arabic,reduceMotion:s.reduceMotion,
+            lowEndMode:s.lowEndMode,replay:true)),
           onRetryEmpty:()=>setState(() {}),
         )),
         _megaEntryRow(active),
@@ -1446,6 +1477,9 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
       key:const PageStorageKey('worlds-categories-grid'),
       padding:const EdgeInsets.fromLTRB(12,10,12,24),
       child:Column(children:[
+        // Noor new-world tip (docs/28), hard-capped once a day.
+        NoorTipTrigger(session:s,
+          context:onboarding.NoorTipContext.newWorld,when:true),
         for(var offset=0;offset<categories.length;offset+=2)
           Padding(padding:const EdgeInsets.only(bottom:12),child:Row(
             crossAxisAlignment:CrossAxisAlignment.start,children:[
@@ -2268,6 +2302,14 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
     Expanded(child:content),
   ]);
 
+  /// Designed-state catalog screen for a _data path (docs/30).
+  polish.PqMainScreen _polishScreenFor(String path)=>switch(path){
+    'shop'=>polish.PqMainScreen.shop,
+    'missions'||'rewards/daily'=>polish.PqMainScreen.events,
+    'collections'||'village'=>polish.PqMainScreen.journey,
+    'leaderboard/weekly'=>polish.PqMainScreen.social,
+    _=>polish.PqMainScreen.profile,
+  };
   Widget _data(String path,Widget Function(Map<String,dynamic>) builder){
     const safeOffline={'missions','collections','village','shop','rewards/daily','leaderboard/weekly'};
     if(!s.authenticated||s.reauthenticationRequired){
@@ -2286,17 +2328,25 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
         if(snapshot.connectionState!=ConnectionState.done){
           if(snapshot.hasData&&!s.isStale(path))return builder(snapshot.data!);
           if(hasStored)return _cachedRewardView(path,builder(stored));
-          return Center(child:PQInlineStatus(
-            state:PQInlineState.loading,message:s.tr('جاري التحميل','Loading')));
+          // Designed loading skeleton (docs/30), not a raw spinner.
+          return polish.PqScreenStateView(
+            screen:_polishScreenFor(path),
+            state:polish.PqScreenState.loading,
+            arabic:s.arabic,reducedMotion:s.reduceMotion);
         }
         if(snapshot.hasError){
           if(snapshot.error is ApiException &&
               (snapshot.error as ApiException).status==0){
             return _unavailableRewardData(path);
           }
-          return Center(child:PQInlineStatus(
-            state:s.offline?PQInlineState.offline:PQInlineState.error,
-            message:_errorText(snapshot.error!),onRetry:()=>_reload(path)));
+          // Designed error/offline state (docs/30) with retry; the
+          // catalog copy replaces the raw transport error text here.
+          return polish.PqScreenStateView(
+            screen:_polishScreenFor(path),
+            state:s.offline
+              ?polish.PqScreenState.offline:polish.PqScreenState.error,
+            arabic:s.arabic,reducedMotion:s.reduceMotion,
+            onAction:()=>_reload(path));
         }
         final data=snapshot.data??{};
         if(s.isStale(path))return _cachedRewardView(path,builder(data));
@@ -2747,6 +2797,7 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
       case 'shuffle_pack': return s.tr('حزمة خلط القطع','Shuffle pack');
       case 'full_image': return s.tr('عرض الصورة الكاملة','Full image preview');
       case 'starter_pack': return s.tr('حزمة البداية','Starter pack');
+      case 'remove_ads': return s.tr('إزالة الإعلانات','Remove ads');
       default: return id.replaceAll('_',' ');
     }
   }
@@ -2773,9 +2824,24 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
     });
   }
   Widget _shop()=>_data('shop',(data){
-    final offers=arr(data['offers']).map(obj).toList();
+    final monetization=obj(data['monetization']);
+    if(monetization.isNotEmpty)
+      PuzzleAdPolicy.instance.applyMonetizationState(monetization);
+    // Starter/remove-ads live in the monetization section with their
+    // timing/clarity copy; the generic grid keeps the simple packs.
+    final offers=arr(data['offers']).map(obj)
+      .where((o)=>o['id']!='starter_pack'&&o['id']!='remove_ads').toList();
+    Future<void> act(String endpoint,[Map<String,dynamic> body=const {}])=>
+      _perform(()async{await s.mutate(endpoint,body);_reload('shop');});
     return _scroll(_stack([
       PQCard(child:Text('${s.tr('رصيدك','Balance')} 🪙 ${s.coins}  •  💡 ${s.hints}')),
+      mega_shop.MonetizationSection(
+        state:mega_shop.MonetizationState.fromJson(monetization),
+        onBreakPiggy:()=>unawaited(act('monetization/piggy/break')),
+        onBuyStarter:()=>unawaited(act('shop/purchases',{'offer_id':'starter_pack'})),
+        onDeclineStarter:()=>unawaited(act('monetization/starter/decline')),
+        onBuyRemoveAds:()=>unawaited(act('shop/purchases',{'offer_id':'remove_ads'})),
+        onClaimComeback:()=>unawaited(act('monetization/comeback/claim'))),
       if(offers.isNotEmpty)GridView.builder(
         key:const ValueKey('shop-two-column-grid'),
         shrinkWrap:true,primary:false,

@@ -5,7 +5,7 @@ use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\{DB,Http,Cache};
 use Illuminate\Support\Str;
 final class Ads {
-    public function __construct(private Wallet $wallet,private Game $game,private AdConfiguration $adConfig,private Wheel $wheel){}
+    public function __construct(private Wallet $wallet,private Game $game,private AdConfiguration $adConfig,private Wheel $wheel,private ?Monetization $monetization=null){$this->monetization??=app(Monetization::class);}
     public static function touchSession(int $uid,bool $optionalRead=false): void {
         // A recently recorded optional read cannot create a new ad session.
         // Keep all ad authorization and mutations on the original locked path.
@@ -96,6 +96,7 @@ final class Ads {
             'state'=>'pending','expires_at'=>CarbonImmutable::parse($pending->expires_at)->toIso8601String(),
             'reused'=>true,
         ];
+        $this->monetization->assertRewardedAllowed($uid,$type);
         $id=(string)Str::uuid();DB::table('reward_requests')->insert(['id'=>$id,'user_id'=>$uid,'attempt_id'=>$attempt,'type'=>$type,'ad_unit'=>$units[0],'expires_at'=>now()->addDay(),'created_at'=>now(),'updated_at'=>now()]);
         return ['reward_request_id'=>$id,'ad_unit'=>$units[0],'ssv'=>['user_id'=>(string)$uid,'custom_data'=>$id],'state'=>'pending','expires_at'=>now()->addDay()->toIso8601String(),'reused'=>false];
     }
@@ -220,6 +221,10 @@ final class Ads {
         DB::table('preview_entitlements')->where('id',$id)->update(['remaining_ms'=>$state==='ended'?0:$left,'state'=>$state,'active_since'=>$state==='active'?now():null,'updated_at'=>now()]);return (array)DB::table('preview_entitlements')->where('id',$id)->first();
     }
     public function interstitial(int $uid,string $attempt): array {
+        // Remove-ads owners never see interstitials again (banner is
+        // suppressed client-side from the same entitlement state;
+        // opt-in rewarded ads remain available by choice).
+        if($this->monetization->hasEntitlement($uid,'remove_ads'))return ['eligible'=>false,'reason'=>'remove_ads_owned'];
         if(DB::table('friend_challenge_runs')->where('attempt_id',$attempt)->exists())return ['eligible'=>false,'reason'=>'challenge_no_ads'];
         $a=$this->game->owned($uid,$attempt);$s=DB::table('ad_sessions')->where('user_id',$uid)->lockForUpdate()->first();
         $policy=$this->adConfig->get();

@@ -1,3 +1,4 @@
+import '../../core/haptics_defaults.dart';
 import 'settings_keys.dart';
 
 /// Graphics quality tier chosen by the player. Drives the pure budgets in
@@ -79,8 +80,8 @@ class PqSettingsState {
     this.musicVolume = 0.7,
     this.soundEnabled = true,
     this.sfxVolume = 0.9,
-    this.hapticsEnabled = true,
-    this.hapticsIntensity = 0.6,
+    this.hapticsEnabled = PqHapticsDefaults.enabled,
+    this.hapticsIntensity = PqHapticsDefaults.intensity,
     this.graphicsQuality = PqGraphicsQuality.medium,
     this.lifeEffectsEnabled = true,
     this.notificationsEnabled = true,
@@ -88,7 +89,7 @@ class PqSettingsState {
     this.analyticsEnabled = true,
     this.fontScale = 1.0,
     this.colorblindMarkers = false,
-    this.reducedMotion = false,
+    this.reducedMotion = PqHapticsDefaults.reducedMotion,
     this.highContrast = false,
   });
 
@@ -175,8 +176,8 @@ class PqSettingsState {
       sfxVolume:
           clampUnit(readDouble(PqSettingsKeys.sfxVolume) ?? defaults.sfxVolume),
       hapticsEnabled: readBool(PqSettingsKeys.hapticsEnabled) ?? true,
-      hapticsIntensity: clampUnit(readDouble(PqSettingsKeys.hapticsIntensity) ??
-          defaults.hapticsIntensity),
+      hapticsIntensity: PqHapticsDefaults.normalizeIntensity(
+          readDouble(PqSettingsKeys.hapticsIntensity)),
       graphicsQuality: PqGraphicsQuality.fromStorage(
         readString(PqSettingsKeys.graphicsQuality),
         legacyLowEndMode: readBool(PqSettingsKeys.lowEndMode) ?? false,

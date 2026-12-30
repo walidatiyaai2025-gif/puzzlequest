@@ -15,6 +15,8 @@
 /// attempts, wallet or any server-authoritative state.
 library;
 
+import '../../core/haptics_defaults.dart';
+
 /// Every moment in the game that can buzz. One event = one recognisable
 /// pattern, so players learn the language by feel:
 /// failure is a heavy double-thump, success is a crisp single tick,
@@ -167,7 +169,7 @@ abstract final class HapticsPolicy {
   /// non-zero setting stays perceptible; the top end is a little stronger
   /// than the authored patterns (clamped per pulse at 1.0).
   static double intensityMultiplier(double userIntensity) {
-    final v = userIntensity.isFinite ? userIntensity.clamp(0.0, 1.0) : 1.0;
+    final v = PqHapticsDefaults.normalizeIntensity(userIntensity);
     return 0.35 + 0.95 * v.toDouble();
   }
 
@@ -181,7 +183,7 @@ abstract final class HapticsPolicy {
   static HapticPattern? resolve(
     HapticEvent event, {
     bool enabled = true,
-    double userIntensity = 1.0,
+    double userIntensity = PqHapticsDefaults.intensity,
     bool reducedMotion = false,
     int comboLevel = 0,
     int stars = 0,

@@ -2,6 +2,7 @@
 /// See docs/23_MEGA_SHOP_AR.md for integration hooks.
 library;
 
+export 'monetization.dart';
 export 'piggy_bank_widget.dart';
 export 'shop_models.dart';
 export 'shop_overlays.dart';

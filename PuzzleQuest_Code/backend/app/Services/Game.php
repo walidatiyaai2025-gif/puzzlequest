@@ -53,15 +53,17 @@ final class Game {
             ->where('reference','first:'.$levelId)->exists();
         if($firstExists){
             $coins=$this->repeatCompletionCoins();
-            if($coins>0)$this->wallet->change($uid,'repeat:'.$attemptId,
+            if($coins>0){$this->wallet->change($uid,'repeat:'.$attemptId,
                 ['coins'=>$coins],
                 ['attempt_id'=>$attemptId,'level_id'=>$levelId,
                  'reward'=>'repeat_completion']);
+                app(Monetization::class)->accruePiggy($uid,'repeat:'.$attemptId,$coins);}
             return;
         }
         $coins=$this->firstCompletionCoins();
-        if($coins>0)$this->wallet->change($uid,'first:'.$levelId,
+        if($coins>0){$this->wallet->change($uid,'first:'.$levelId,
             ['coins'=>$coins],['attempt_id'=>$attemptId]);
+            app(Monetization::class)->accruePiggy($uid,'first:'.$levelId,$coins);}
     }
     public function effectiveLimitMs(object $a,array $snapshot): int {
         // Daily-challenge attempts are pure timed runs: a granted
@@ -94,6 +96,7 @@ final class Game {
         $this->recordProgress($uid,$a->level_id,1,$elapsed);
         $this->awardCompletionCoins($uid,$id,$a->level_id);
         $this->awardBadges($uid);
+        app(Variety::class)->onCompleted($uid,$id,1,false);
     }
     public function unlocked(int $uid,object $level): bool {
         $world=DB::table('worlds')->where('id',$level->world_id)->first();
@@ -279,6 +282,9 @@ final class Game {
         }
         return ['id'=>$a->id,'level_id'=>$a->level_id,'revision_id'=>$a->revision_id,'state'=>($a->state==='playing'&&$elapsed>=$limitMs)?'timed_out':$a->state,'offline'=>(bool)$a->offline,'placed_piece_ids'=>Json::read($a->placed),'elapsed_ms'=>$elapsed,'remaining_ms'=>max(0,$limitMs-$elapsed),'time_limit_ms'=>$limitMs,'extra_time_ads'=>$extensionAds,'skip_ads_verified'=>$skipAds,'skip_ads_required'=>self::skipAdTarget((int)$v['piece_count']),'shuffle_ads_verified'=>$shuffleAds,'shuffle_free_available'=>(int)$a->shuffles_used===0,'shuffle_ads_available'=>(int)$a->shuffles_used===0?0:max(0,$shuffleAds-(int)$a->shuffles_used+1),'hints_used'=>$a->hints_used,'shuffles_used'=>$a->shuffles_used,'full_image_uses'=>$a->full_images_used,'rating'=>$a->rating,'score'=>$a->score,'coins_awarded'=>$coins,'bonus_coins_claimed'=>$bonusClaimed,'double_reward_claimed'=>$doubleClaimed,'double_reward_coins'=>$doubleCoins,'rank_verified'=>(bool)$a->rank_verified,'ticket_expires_at'=>$a->ticket_expires_at,'wallet'=>$this->wallet->balance($uid),
             'daily_challenge_date'=>$dailyEntry?substr((string)$dailyEntry->date_utc,0,10):null,
+            // Gameplay variety (docs/29): golden/mystery/adaptive state,
+            // null pre-migration or when disabled. Read-only here.
+            'variety'=>app(Variety::class)->attemptState($uid,$a,$v,$elapsed),
             'challenge_id'=>$arenaRun?->challenge_id,'challenge_mode'=>$arenaRun
                 ?DB::table('friend_challenges')->where('id',$arenaRun->challenge_id)->value('mode'):null];
     }
@@ -387,6 +393,8 @@ final class Game {
         $this->recordProgress($uid,$a->level_id,$rating,$elapsed);
         $this->awardCompletionCoins($uid,$id,$a->level_id);
         $this->awardBadges($uid);
+        // Variety combo/golden/sticker (docs/29), idempotent refs.
+        app(Variety::class)->onCompleted($uid,$id,$rating);
     }
     /** An absent-row SELECT FOR UPDATE takes an InnoDB gap lock; independent
      * first completions can deadlock on that gap. Use the unique player/level

@@ -30,9 +30,10 @@ Route::prefix('v1')->middleware('throttle:api')->group(function(){
         Route::get('me',[Auth::class,'me']);Route::get('wallet/overview',[Game::class,'walletOverview']);Route::post('auth/logout',[Auth::class,'logout']);
         Route::post('account/reauth',[Auth::class,'reauth'])->middleware('throttle:identity');Route::post('account/reauth/request',[Auth::class,'reauthRequest'])->middleware('throttle:identity');Route::post('account/reauth/verify',[Auth::class,'reauthVerify'])->middleware('throttle:identity');
         Route::get('catalog',[Game::class,'catalog']);Route::get('attempts/{id}',[Game::class,'view']);Route::get('shop',[Game::class,'shop']);
+        Route::get('monetization/state',[\App\Http\Controllers\MonetizationController::class,'state']);
         Route::get('rewards/daily',[Game::class,'daily']);Route::get('rewards/wheel',[Game::class,'wheel']);
-        Route::get('daily-challenge',[\App\Http\Controllers\DailyChallengeController::class,'state']);
-        Route::get('retention',[\App\Http\Controllers\RetentionController::class,'state']);Route::get('daily-challenge/leaderboard',[\App\Http\Controllers\DailyChallengeController::class,'leaderboard']);
+        Route::get('variety/state',[\App\Http\Controllers\VarietyController::class,'state']);Route::get('variety/album',[\App\Http\Controllers\VarietyController::class,'album']);Route::get('variety/village',[\App\Http\Controllers\VarietyController::class,'village']);
+        Route::get('daily-challenge',[\App\Http\Controllers\DailyChallengeController::class,'state']);Route::get('daily-challenge/leaderboard',[\App\Http\Controllers\DailyChallengeController::class,'leaderboard']);
         Route::get('offline-downloads/{world}/status',
             [\App\Http\Controllers\OfflineDownloadController::class,'status']);Route::get('missions',[Game::class,'missions']);Route::get('collections',[Game::class,'collections']);Route::get('village',[Game::class,'buildings']);Route::get('leaderboard/weekly',[Game::class,'leaderboard']);Route::get('leaderboard/coins',[Game::class,'coinsLeaderboard']);Route::get('ads/requests/{id}',[Game::class,'adStatus']);
         Route::get('account/devices',[Account::class,'devices']);Route::get('account/exports',[Account::class,'exports']);Route::get('account/exports/{id}/download',[Account::class,'downloadExport']);
@@ -41,11 +42,6 @@ Route::prefix('v1')->middleware('throttle:api')->group(function(){
         // Presence is ephemeral, rate-limited, and must not write an idempotency-operation record on each heartbeat.
         Route::post('social/presence',[$social,'heartbeat'])->middleware('throttle:180,1');
         Route::get('social/friends',[$social,'friends']);
-        $wave4=\App\Http\Controllers\SocialWave4Controller::class;
-        Route::get('social/leaderboard',[$wave4,'leaderboard']);
-        Route::get('social/gifts',[$wave4,'gifts']);
-        Route::get('social/club',[$wave4,'club']);
-        Route::get('social/share-card',[$wave4,'shareCard']);
         Route::get('social/challenges',[$social,'challenges']);
         Route::get('social/live',[$social,'liveFeed']);
         Route::get('social/challenges/{id}/voice',[$social,'voiceState'])->whereUuid('id')->middleware('throttle:90,1');
@@ -68,16 +64,11 @@ Route::prefix('v1')->middleware('throttle:api')->group(function(){
             Route::post('social/challenges/{id}/cancel',[$social,'challengeCancel'])->whereUuid('id');
             Route::post('social/challenges/{id}/start',[$social,'start'])->whereUuid('id');
             Route::post('social/challenges/{id}/forfeit',[$social,'forfeit'])->whereUuid('id');
-            Route::post('social/friends/{id}/gift',[\App\Http\Controllers\SocialWave4Controller::class,'sendGift'])->whereNumber('id')->middleware('throttle:identity');
-            Route::post('social/club',[\App\Http\Controllers\SocialWave4Controller::class,'createClub'])->middleware('throttle:identity');
-            Route::post('social/club/join',[\App\Http\Controllers\SocialWave4Controller::class,'joinClub'])->middleware('throttle:identity');
-            Route::post('social/club/leave',[\App\Http\Controllers\SocialWave4Controller::class,'leaveClub']);
-            Route::post('social/club/claim-weekly',[\App\Http\Controllers\SocialWave4Controller::class,'claimClubWeekly']);
             Route::post('account/register',[Auth::class,'register']);Route::post('account/merge',[Auth::class,'merge']);
             Route::post('account/google/link',[Auth::class,'linkGoogle']);
             Route::post('attempts',[Game::class,'start']);Route::post('attempts/{id}/clock',[Game::class,'clock']);Route::post('attempts/{id}/events',[Game::class,'eventsBatch']);
             Route::post('attempts/{id}/assistance',[Game::class,'assist']);Route::post('attempts/{id}/offline/reserve',[Game::class,'reserve']);Route::post('attempts/{id}/offline/sync',[Game::class,'sync']);
-            Route::post('shop/purchases',[Game::class,'purchase']);Route::post('rewards/daily/claim',[Game::class,'dailyClaim']);Route::post('daily-challenge/start',[\App\Http\Controllers\DailyChallengeController::class,'start']);Route::post('daily-challenge/claim',[\App\Http\Controllers\DailyChallengeController::class,'claim']);Route::post('rewards/wheel/spin',[Game::class,'wheelSpin']);Route::post('retention/checkin',[\App\Http\Controllers\RetentionController::class,'checkin']);Route::post('retention/streak/freeze/buy',[\App\Http\Controllers\RetentionController::class,'buyFreeze']);Route::post('retention/streak/repair',[\App\Http\Controllers\RetentionController::class,'repairStreak']);Route::post('retention/comeback/claim',[\App\Http\Controllers\RetentionController::class,'claimComeback']);Route::post('retention/season/claim',[\App\Http\Controllers\RetentionController::class,'claimSeason']);Route::post('retention/events/double-coins/claim',[\App\Http\Controllers\RetentionController::class,'claimDoubleCoins']);Route::post('retention/events/rush/start',[\App\Http\Controllers\RetentionController::class,'startRush']);Route::post('retention/events/rush/claim',[\App\Http\Controllers\RetentionController::class,'claimRush']);Route::post('missions/{id}/claim',[Game::class,'claimMission']);Route::post('rewards/chest/claim',[Game::class,'chest']);Route::post('village/{id}/upgrade',[Game::class,'upgrade']);Route::post('village/scenes/{sceneId}/restore',[Game::class,'restoreLandmark'])->whereUuid('sceneId');
+            Route::post('shop/purchases',[Game::class,'purchase']);Route::post('monetization/piggy/break',[\App\Http\Controllers\MonetizationController::class,'breakPiggy']);Route::post('monetization/starter/decline',[\App\Http\Controllers\MonetizationController::class,'declineStarter']);Route::post('monetization/comeback/claim',[\App\Http\Controllers\MonetizationController::class,'claimComeback']);Route::post('rewards/daily/claim',[Game::class,'dailyClaim']);Route::post('daily-challenge/start',[\App\Http\Controllers\DailyChallengeController::class,'start']);Route::post('daily-challenge/claim',[\App\Http\Controllers\DailyChallengeController::class,'claim']);Route::post('variety/album/{world}/claim',[\App\Http\Controllers\VarietyController::class,'claimAlbumWorld']);Route::post('variety/village/{building}/advance',[\App\Http\Controllers\VarietyController::class,'advanceVillage']);Route::post('attempts/{id}/variety/mystery/claim',[\App\Http\Controllers\VarietyController::class,'claimMystery'])->whereUuid('id');Route::post('attempts/{id}/variety/assist',[\App\Http\Controllers\VarietyController::class,'assist'])->whereUuid('id');Route::post('rewards/wheel/spin',[Game::class,'wheelSpin']);Route::post('missions/{id}/claim',[Game::class,'claimMission']);Route::post('rewards/chest/claim',[Game::class,'chest']);Route::post('village/{id}/upgrade',[Game::class,'upgrade']);Route::post('village/scenes/{sceneId}/restore',[Game::class,'restoreLandmark'])->whereUuid('sceneId');
             Route::post('offline-downloads/{world}/consume',
                 [\App\Http\Controllers\OfflineDownloadController::class,'consume']);
             Route::post('ads/requests',[Game::class,'requestAd']);Route::post('ads/interstitial/authorize',[Game::class,'interstitial']);Route::post('attempts/{id}/preview/activate',[Game::class,'activatePreview']);Route::post('previews/{id}/lifecycle',[Game::class,'previewTick']);

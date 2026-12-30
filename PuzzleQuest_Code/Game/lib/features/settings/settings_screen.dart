@@ -34,6 +34,7 @@ class PqSettingsScreen extends StatelessWidget {
     this.onClearCache,
     this.onRetryConnection,
     this.onNotificationsChanged,
+    this.onReplayTutorial,
   });
 
   final PqSettingsController controller;
@@ -54,6 +55,10 @@ class PqSettingsScreen extends StatelessWidget {
 
   /// Lets the integrator request/revoke OS notification permission.
   final void Function(bool enabled)? onNotificationsChanged;
+
+  /// Replays the interactive onboarding tutorial with Noor.
+  /// Null hides the entry (integrator has not wired it).
+  final VoidCallback? onReplayTutorial;
 
   @override
   Widget build(BuildContext context) {
@@ -225,6 +230,19 @@ class PqSettingsScreen extends StatelessWidget {
                     value: state.guideEnabled,
                     onChanged: (v) => unawaited(controller.setGuideEnabled(v)),
                   ),
+                  if (onReplayTutorial != null)
+                    ListTile(
+                      key: const ValueKey('settings-replay-tutorial'),
+                      leading: const Icon(Icons.school_rounded,
+                          color: PQColors.gold),
+                      title: Text(t('إعادة شرح اللعبة مع نور',
+                          'Replay the tutorial with Noor')),
+                      subtitle: Text(t(
+                          'تعلّم السحب والتثبيت والعجلة والمهام خطوة بخطوة',
+                          'Drag, snap, wheel and missions, step by step')),
+                      trailing: const Icon(Icons.chevron_right_rounded),
+                      onTap: onReplayTutorial,
+                    ),
                 ]),
                 _section(context, state, Icons.accessibility_new_rounded,
                     t('إمكانية الوصول', 'Accessibility'), [
