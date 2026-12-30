@@ -4,6 +4,7 @@ import '../core/audio_service.dart';
 import '../core/session.dart';
 import '../core/theme.dart';
 import 'component_library.dart';
+import '../features/haptics/haptics.dart' as mega_haptics;
 
 class PQBackdrop extends StatelessWidget {
   const PQBackdrop({super.key,required this.child,this.bright=false});
@@ -55,6 +56,8 @@ class PQAction extends StatelessWidget {
     label:label,
     onPressed:onPressed==null?null:(){
       unawaited(PqAudio.instance.playSfx(PqSfx.buttonTap));
+      // Decorative only; respects the persisted haptics toggle/reduce-motion.
+      unawaited(mega_haptics.HapticsService.instance.buttonTap());
       return onPressed!();
     },
     icon:icon,iconAsset:iconAsset,loading:loading,

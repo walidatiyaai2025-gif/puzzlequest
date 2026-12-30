@@ -6,7 +6,6 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'package:flame/game.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
 import 'package:crypto/crypto.dart';
@@ -35,6 +34,8 @@ import '../core/life_motion_policy.dart';
 import '../widgets/life_effects.dart';
 import '../core/guide_policy.dart';
 import '../widgets/guide_overlay.dart';
+import '../features/haptics/haptics.dart' as mega_haptics;
+import '../features/juice/juice.dart' as mega_juice;
 
 class PuzzleGameplay extends StatefulWidget {
   const PuzzleGameplay({super.key, required this.level, required this.session,
@@ -354,6 +355,15 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
   String _adLoadingMessage='جارٍ تجهيز الإعلان…';
   Color? _boardFlash;
   int _starBurstTrigger=0;
+  // MEGA juice (docs/21): presentation-only overlay + display combo.
+  // Combo points are never sent to the server or converted to currency.
+  final mega_juice.JuiceController _juice=mega_juice.JuiceController();
+  mega_juice.ComboState _combo=mega_juice.ComboState.idle;
+  int _wrongShakeTrigger=0;
+  mega_juice.LifeQuality get _juiceQuality=>lifeQualityOf(context,
+    lifeEffectsEnabled:widget.session.lifeEffectsEnabled,
+    reduceMotion:widget.session.reduceMotion,
+    lowEndMode:widget.session.lowEndMode);
   Alignment _starBurstAlignment=Alignment.center;
   Timer? _boardFlashTimer;
   List<String> _trayOrder=[];
@@ -474,6 +484,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
     _savePartial(); // best-effort; pause/leave paths already saved awaited
     _ticker?.cancel();_liveTimer?.cancel();_boardFlashTimer?.cancel();_lobbyDeadlineTimer?.cancel();_lobbyClock?.cancel();_syncTimer?.cancel();_guideStuckTimer?.cancel();_lobbySeconds.dispose();
     _stopwatch.stop();_hudRemaining.dispose();_content.dispose();_trayScroll.dispose();
+    _juice.dispose();
     final oldBoard=_board;
     if(oldBoard!=null)WidgetsBinding.instance.addPostFrameCallback((_)=>oldBoard.releaseTextures());
     super.dispose();
@@ -651,6 +662,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
         preparedChallenge=await widget.session.api.post('daily-challenge/start');
         if(!mounted||_exiting)return;
         if(preparedChallenge['playable']!=true)throw StateError('Daily challenge already finished');
+        unawaited(mega_haptics.HapticsService.instance.dailyChallengeStart());
         final spec=obj(preparedChallenge['level_spec']);
         if(spec.isEmpty||spec['id']!=widget.level.id)throw const FormatException('Daily challenge revision mismatch');
         _playLevel=LevelSpec.fromCatalog(spec);
@@ -1148,6 +1160,9 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
     if(mounted)setState(()=>_pendingSave=journal.events.isNotEmpty);
     if (result['state']=='completed') {
       _stopwatch.stop();_finished=true;_analyticsComplete(result);
+      // Server-verified win only: stars/coins exactly as the server sent.
+      _juice.onWin(stars:number(result['rating']).clamp(0,3).toInt(),
+        coins:number(result['coins_awarded']));
       await journal.discardAfterServerConfirmation();
       await _partialWrites;
       await PartialProgressStore.clear(id);
@@ -1573,10 +1588,20 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
         ? Offset(piece.target[0], piece.target[1])
         : Offset(piece.anchor[0] + cell / 2, piece.anchor[1] + cell / 2);
     if ((candidate - expected).distance > manifest.threshold) {
-      if(widget.session.hapticsEnabled)unawaited(HapticFeedback.selectionClick());
+      // Walid's failure feel: two heavy thuds, unmistakably not a tap.
+      // The service honours the persisted toggle/intensity/reduce-motion.
+      unawaited(mega_haptics.HapticsService.instance.wrongPlacement());
       if(widget.session.gameSoundEnabled)
         unawaited(PqAudio.instance.playSfx(PqSfx.placeWrong));
       if(!widget.session.reduceMotion&&!_challenge)_flashBoard(Colors.redAccent);
+      if(!_challenge){
+        _juice.quality=_juiceQuality;
+        setState((){
+          _combo=mega_juice.comboOnWrong(_combo,nowMs:_activeMs);
+          _wrongShakeTrigger++;
+        });
+        _juice.onWrong();
+      }
       return;
     }
     if(isDrag)_acceptedDragPiece=piece.id;
@@ -1609,10 +1634,29 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
         placedCells:placedCells,
         cell:lifeCellIndex(anchorX:piece.anchor[0],anchorY:piece.anchor[1],
           boardSize:manifest.boardSize,gridSize:gridSize));
+      // Sound stays with PlacementFeedback; haptics move to the MEGA
+      // service (hapticsEnabled:false avoids a double buzz).
       unawaited(PlacementFeedback.standard.correct(
-        hapticsEnabled:widget.session.hapticsEnabled,
+        hapticsEnabled:false,
         soundEnabled:widget.session.gameSoundEnabled,
         sectionComplete:sectionComplete));
+      unawaited(mega_haptics.HapticsService.instance.correctSnap());
+      if(sectionComplete)
+        unawaited(mega_haptics.HapticsService.instance.sectionComplete());
+      if(!_challenge){
+        _juice.quality=_juiceQuality;
+        final snap=mega_juice.comboOnSnap(_combo,nowMs:_activeMs);
+        final ax=mega_juice.juiceAlignmentAxis(piece.anchor[0],manifest.boardSize);
+        final ay=mega_juice.juiceAlignmentAxis(piece.anchor[1],manifest.boardSize);
+        setState(()=>_combo=snap.state);
+        _juice.onSnap(alignmentX:ax,alignmentY:ay,
+          comboMultiplier:snap.multiplierApplied,points:snap.points);
+        if(snap.chainContinued)
+          _juice.onCombo(multiplier:snap.multiplierApplied,chain:snap.state.chain);
+        if(sectionComplete)
+          _juice.onSectionComplete(alignmentX:ax,alignmentY:ay,
+            lineIndex:null,gridSize:gridSize);
+      }
       if(sectionComplete&&mounted){
         setState((){
           _starBurstAlignment=Alignment(
@@ -2066,6 +2110,9 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
         Semantics(label: s.tr('القطع المثبتة', 'Placed pieces'),
           child: Text('${_journal!.placed.length}/${manifest.pieces.length}')),
         const SizedBox(width: 6),
+        if(!_challenge)mega_juice.ComboMeter(state:_combo,
+          quality:_juiceQuality,arabic:s.arabic,
+          onExpired:(){if(mounted)setState(()=>_combo=mega_juice.ComboState.idle);}),
         if(!_competitive&&!_practice&&!_offlineTicket)IconButton(
           key:const ValueKey('rewarded-extra-time'),
           visualDensity:VisualDensity.compact,
@@ -2098,7 +2145,9 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
                 final matches=manifest.pieces.where((p)=>p.id==_selected);
                 if(matches.isNotEmpty)_acceptPiece(matches.first,evt.localPosition,box.maxWidth);
               },
-              child:ClipRRect(borderRadius:BorderRadius.circular(14),child:Stack(fit:StackFit.expand,children:[
+              child:mega_juice.JuiceShake(trigger:_wrongShakeTrigger,
+                quality:_juiceQuality,
+                child:ClipRRect(borderRadius:BorderRadius.circular(14),child:Stack(fit:StackFit.expand,children:[
                 const ColoredBox(color: Color(0xFF191842)),
                 if (_master != null)
                   IgnorePointer(child: Opacity(opacity: .28,
@@ -2161,7 +2210,9 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
                   border: Border.all(color: candidates.isNotEmpty ? PQColors.gold : PQColors.white, width: 2),
                 ))),
                 if(_submitting)const Positioned(right:4,top:4,child:CircularProgressIndicator(strokeWidth:2)),
-              ])),
+                Positioned.fill(child:mega_juice.JuiceOverlay(
+                  controller:_juice,quality:_juiceQuality)),
+              ]))),
             ),
           );
         })));
@@ -2203,12 +2254,14 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
               _clearDragReturn(repaint:false);_acceptedDragPiece=null;
               if(widget.session.gameSoundEnabled)
                 unawaited(PqAudio.instance.playSfx(PqSfx.piecePick));
+              unawaited(mega_haptics.HapticsService.instance.dragPickup());
               setState(()=>_draggingPiece=piece.id);
               developer.Timeline.instantSync('pq.drag.start');
             },
             onDragEnd:(details){
               if(mounted&&_draggingPiece==piece.id){
                 if(_acceptedDragPiece!=piece.id){
+                  unawaited(mega_haptics.HapticsService.instance.dragDrop());
                   _animateInvalidDrop(piece.id,image,sourceSize,details.offset,imageScale());
                 }
                 _dragSource=null;_acceptedDragPiece=null;

@@ -8,6 +8,7 @@ import '../core/audio_service.dart';
 import '../core/session.dart';
 import '../core/theme.dart';
 import '../widgets/pq_widgets.dart';
+import '../features/haptics/haptics.dart' as mega_haptics;
 
 /// Daily wheel of fortune (Arabic-first, RTL).
 ///
@@ -38,7 +39,12 @@ class _WheelScreenState extends State<WheelScreen>
         vsync: this, duration: const Duration(milliseconds: 4200))
       ..addListener(() {
         final value = _spinAnimation?.value;
-        if (value != null && mounted) setState(() => _angle = value);
+        if (value != null && mounted) {
+          setState(() => _angle = value);
+          // One soft tick per segment crossed (throttled in the service).
+          unawaited(mega_haptics.HapticsService.instance.wheelAngle(
+              angleRadians: value, segmentCount: _segments.length));
+        }
       });
     unawaited(_load());
   }
@@ -107,6 +113,8 @@ class _WheelScreenState extends State<WheelScreen>
     if (!mounted) return;
     unawaited(PqAudio.instance.playSfx(PqSfx.wheelWin));
     unawaited(PqAudio.instance.playSfx(PqSfx.coin));
+    unawaited(mega_haptics.HapticsService.instance
+        .wheelPrize(bigPrize: number(prize['coins']) >= 500));
     setState(() => _reveal = s.tr(
         'مبروك! ربحت ${_prizeText(prize)}',
         'Congratulations! You won ${_prizeText(prize)}'));

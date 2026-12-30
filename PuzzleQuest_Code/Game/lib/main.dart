@@ -19,12 +19,16 @@ import 'core/audio_service.dart';
 import 'core/orientation.dart';
 import 'core/guide_policy.dart';
 import 'widgets/guide_overlay.dart';
+import 'features/haptics/haptics.dart' as mega_haptics;
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   // Apply portrait orientation before rendering the first frame.
   await lockPuzzleQuestPortrait();
   final session=PuzzleSession();
+  // MEGA haptics: load persisted toggle/intensity/reduce-motion early so
+  // the first wrong placement already has its failure pattern.
+  unawaited(mega_haptics.HapticsService.instance.loadSettings());
   runApp(PuzzleQuestApp(session:session));
   await session.initialize();
   session.startRecoveryMonitor();

@@ -8,6 +8,7 @@ import '../core/session.dart';
 import '../core/theme.dart';
 import '../widgets/guide_overlay.dart';
 import '../widgets/pq_widgets.dart';
+import '../features/haptics/haptics.dart' as mega_haptics;
 
 /// Daily challenge (Arabic-first, RTL).
 ///
@@ -66,6 +67,7 @@ class _DailyChallengeScreenState extends State<DailyChallengeScreen> {
       if (result['state'] is Map) _state = obj(result['state']);
       final reward = obj(result['reward']);
       unawaited(PqAudio.instance.playSfx(PqSfx.dailyComplete));
+      unawaited(mega_haptics.HapticsService.instance.dailyChallengeComplete());
       setState(() => _notice = s.tr(
           'مبروك! استلمت ${dailyRewardLabel(reward, true)}',
           'Congratulations! You claimed ${dailyRewardLabel(reward, false)}'));
