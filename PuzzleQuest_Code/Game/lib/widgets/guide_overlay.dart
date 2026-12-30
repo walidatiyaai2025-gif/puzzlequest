@@ -8,7 +8,9 @@ import '../core/guide_policy.dart';
 import '../core/life_motion_policy.dart';
 import '../core/session.dart';
 import '../core/theme.dart';
-import 'guide_mascot.dart';
+import '../features/onboarding/noor.dart';
+import '../features/onboarding/onboarding_policy.dart';
+import '../features/onboarding/onboarding_store.dart';
 import 'life_effects.dart';
 
 /// Wave-3 guide character runtime: tip service, speech-bubble overlay
@@ -34,12 +36,19 @@ class GuideTip {
     required this.expression,
     required this.autoDismiss,
     this.onAction,
+    this.noorContext,
+    this.noorExpression,
   });
   final GuideContext context;
   final GuideTipText text;
   final GuideExpression expression;
   final Duration autoDismiss;
   final VoidCallback? onAction;
+
+  /// Set for upgraded-Noor tips (docs/28): the Noor context that fired
+  /// and her full expression (the wave-3 [expression] is its base pose).
+  final NoorTipContext? noorContext;
+  final NoorExpression? noorExpression;
 }
 
 /// Serializes tip decisions and owns the visible tip.
@@ -54,15 +63,19 @@ class GuideTips {
     Future<void> Function(GuideTipHistory)? saveHistory,
     DateTime Function()? now,
     this.config = const GuideConfig(),
+    OnboardingStore noorStore = const SharedPrefsOnboardingStore(),
   })  : _loadHistory = loadHistory ?? _loadFromPrefs,
         _saveHistory = saveHistory ?? _saveToPrefs,
-        _now = now ?? DateTime.now;
+        _now = now ?? DateTime.now,
+        _noorStore = noorStore;
 
   static final GuideTips instance = GuideTips();
 
   static const historyKey = 'puzzlequest.guide.history_v1';
 
   final GuideConfig config;
+  final OnboardingStore _noorStore;
+  NoorTipHistory? _noorHistoryCache;
   final Future<GuideTipHistory> Function() _loadHistory;
   final Future<void> Function(GuideTipHistory) _saveHistory;
   final DateTime Function() _now;
@@ -159,6 +172,64 @@ class GuideTips {
     return true;
   }
 
+  /// Ask to show an upgraded-Noor tip (docs/28). Same overlay and
+  /// queue as wave-3 tips; anti-nag decision is [noorTipMayShow] over
+  /// the persisted [NoorTipHistory]. A Noor tip never interrupts a
+  /// visible tip. Returns true when it was shown.
+  Future<bool> maybeShowNoorTip({
+    required NoorTipContext context,
+    required bool guideEnabled,
+    VoidCallback? onAction,
+  }) {
+    final completer = Completer<bool>();
+    _queue = _queue.then((_) async {
+      try {
+        completer.complete(await _maybeShowNoorTip(
+          context: context,
+          guideEnabled: guideEnabled,
+          onAction: onAction,
+        ));
+      } catch (_) {
+        if (!completer.isCompleted) completer.complete(false);
+      }
+    });
+    return completer.future;
+  }
+
+  Future<bool> _maybeShowNoorTip({
+    required NoorTipContext context,
+    required bool guideEnabled,
+    VoidCallback? onAction,
+  }) async {
+    if (!guideEnabled || current.value != null) return false;
+    final history = _noorHistoryCache ??= await _noorStore.loadTipHistory();
+    final now = _now();
+    if (!noorTipMayShow(
+      context: context,
+      guideEnabled: guideEnabled,
+      history: history,
+      now: now,
+    )) {
+      return false;
+    }
+    final updated = history.record(context, now);
+    _noorHistoryCache = updated;
+    await _noorStore.saveTipHistory(updated);
+    final expression = const NoorTipPolicy().ruleFor(context).expression;
+    current.value = GuideTip(
+      // Wave-3 context is only the overlay's fallback identity; the
+      // Noor context/expression below drive key, pose and inset.
+      context: GuideContext.welcome,
+      text: noorTipText(context),
+      expression: expression.base,
+      autoDismiss: const Duration(seconds: 10),
+      onAction: onAction,
+      noorContext: context,
+      noorExpression: expression,
+    );
+    return true;
+  }
+
   /// Dismiss the visible tip (per-tip dismiss). Caps already counted it.
   void dismiss() => current.value = null;
 
@@ -166,6 +237,7 @@ class GuideTips {
   @visibleForTesting
   void resetForTest() {
     _historyCache = null;
+    _noorHistoryCache = null;
     current.value = null;
     _queue = Future<void>.value();
   }
@@ -243,6 +315,71 @@ class _GuideTipTriggerState extends State<GuideTipTrigger> {
   Widget build(BuildContext context) => const SizedBox.shrink();
 }
 
+/// Declarative trigger for upgraded-Noor tips: same false→true edge
+/// and settle delay as [GuideTipTrigger]; caps live in [noorTipMayShow].
+class NoorTipTrigger extends StatefulWidget {
+  const NoorTipTrigger({
+    super.key,
+    required this.session,
+    required this.context,
+    required this.when,
+    this.onAction,
+  });
+
+  final PuzzleSession session;
+  final NoorTipContext context;
+  final bool when;
+  final VoidCallback? onAction;
+
+  @override
+  State<NoorTipTrigger> createState() => _NoorTipTriggerState();
+}
+
+class _NoorTipTriggerState extends State<NoorTipTrigger> {
+  bool _firedForThisEdge = false;
+  Timer? _delay;
+
+  void _maybeFire() {
+    if (!widget.when) {
+      _firedForThisEdge = false;
+      _delay?.cancel();
+      return;
+    }
+    if (_firedForThisEdge) return;
+    _firedForThisEdge = true;
+    _delay?.cancel();
+    _delay = Timer(const Duration(milliseconds: 1200), () {
+      if (!mounted || !widget.when) return;
+      unawaited(GuideTips.instance.maybeShowNoorTip(
+        context: widget.context,
+        guideEnabled: widget.session.guideEnabled,
+        onAction: widget.onAction,
+      ));
+    });
+  }
+
+  @override
+  void dispose() {
+    _delay?.cancel();
+    super.dispose();
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _maybeFire();
+  }
+
+  @override
+  void didUpdateWidget(covariant NoorTipTrigger oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _maybeFire();
+  }
+
+  @override
+  Widget build(BuildContext context) => const SizedBox.shrink();
+}
+
 /// App-level speech bubble + mascot. Place once above the navigator
 /// (see `main.dart`); it renders nothing until a tip is shown, and only
 /// the bubble itself absorbs touches — the game stays playable around it.
@@ -289,8 +426,12 @@ class _GuideOverlayState extends State<GuideOverlay> {
   /// Bottom inset per context: the stuck tip floats above the piece
   /// tray + tool row so it never covers the pieces the player is
   /// choosing between; elsewhere it sits above the bottom navigation.
-  double _bottomInset(GuideContext context) =>
-      context == GuideContext.stuck ? 296 : 84;
+  double _bottomInset(GuideTip tip) =>
+      tip.context == GuideContext.stuck ||
+              tip.noorContext == NoorTipContext.repeatedMiss ||
+              tip.noorContext == NoorTipContext.nearComplete
+          ? 296
+          : 84;
 
   @override
   Widget build(BuildContext context) {
@@ -322,7 +463,7 @@ class _GuideOverlayState extends State<GuideOverlay> {
         return PositionedDirectional(
           start: 10,
           end: 10,
-          bottom: tip == null ? 84 : _bottomInset(tip.context),
+          bottom: tip == null ? 84 : _bottomInset(tip),
           child: AnimatedSwitcher(
           duration: still
               ? Duration.zero
@@ -354,7 +495,9 @@ class _GuideOverlayState extends State<GuideOverlay> {
     final text = arabic ? tip.text.ar : tip.text.en;
     final actionLabel = arabic ? tip.text.actionAr : tip.text.actionEn;
     return SafeArea(
-      key: ValueKey('guide-tip-${tip.context.name}'),
+      key: ValueKey(tip.noorContext != null
+          ? 'noor-tip-${tip.noorContext!.name}'
+          : 'guide-tip-${tip.context.name}'),
         top: false,
         child: Align(
           alignment: AlignmentDirectional.centerStart,
@@ -364,8 +507,9 @@ class _GuideOverlayState extends State<GuideOverlay> {
               crossAxisAlignment: CrossAxisAlignment.end,
               mainAxisSize: MainAxisSize.min,
               children: [
-                GuideMascot(
-                  expression: tip.expression,
+                NoorAvatar(
+                  expression: tip.noorExpression ??
+                      NoorExpressionX.fromGuide(tip.expression),
                   quality: quality,
                   size: 68,
                   semanticsLabel:

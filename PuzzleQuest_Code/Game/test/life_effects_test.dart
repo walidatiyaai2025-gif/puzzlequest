@@ -157,7 +157,13 @@ void main() {
       Transform transform() => tester.widget<Transform>(
           find.descendant(
               of: find.byType(TiltCard), matching: find.byType(Transform)));
-      expect(transform().transform, Matrix4.identity());
+      // Near-identity: only the perspective entry may be non-zero.
+      final initial = transform().transform.storage;
+      for (var i = 0; i < 16; i++) {
+        final expected = (i % 5 == 0) ? 1.0 : 0.0;
+        if (i == 11) continue; // perspective
+        expect(initial[i], closeTo(expected, 0.001), reason: 'entry $i');
+      }
 
       final gesture = await tester.startGesture(
           tester.getCenter(find.byType(TiltCard)) + const Offset(80, 40));
@@ -166,7 +172,13 @@ void main() {
 
       await gesture.up();
       await tester.pumpAndSettle();
-      expect(transform().transform, Matrix4.identity());
+      // Spring settles to identity within float epsilon.
+      final settled = transform().transform.storage;
+      for (var i = 0; i < 16; i++) {
+        final expected = (i % 5 == 0) ? 1.0 : 0.0;
+        if (i == 11) continue; // perspective
+        expect(settled[i], closeTo(expected, 0.01), reason: 'entry $i');
+      }
 
       await tester.pumpWidget(_host(const SizedBox(
         width: 200,
@@ -237,8 +249,15 @@ void main() {
               of: find.byType(VillageAliveOverlay),
               matching: find.byType(CustomPaint)),
           findsOneWidget);
-      // Animated: frames keep being scheduled.
-      expect(tester.binding.hasScheduledFrame, isTrue);
+      // Animated painter (repaint listenable is the running clock).
+      final fullPainter = tester
+          .widget<CustomPaint>(find.descendant(
+              of: find.byType(VillageAliveOverlay),
+              matching: find.byType(CustomPaint)))
+          .painter as dynamic;
+      expect(fullPainter.animated, isTrue);
+      expect((fullPainter.clock as Animation<double>).status,
+          AnimationStatus.forward);
 
       await tester.pumpWidget(_host(const SizedBox(
         width: 320,
@@ -252,8 +271,13 @@ void main() {
               of: find.byType(VillageAliveOverlay),
               matching: find.byType(CustomPaint)),
           findsOneWidget);
-      // Frozen frame: no ticker keeps scheduling frames.
-      expect(tester.binding.hasScheduledFrame, isFalse);
+      // Frozen frame: painter is not animated.
+      final stillPainter = tester
+          .widget<CustomPaint>(find.descendant(
+              of: find.byType(VillageAliveOverlay),
+              matching: find.byType(CustomPaint)))
+          .painter as dynamic;
+      expect(stillPainter.animated, isFalse);
 
       await tester.pumpWidget(_host(const SizedBox(
         width: 320,

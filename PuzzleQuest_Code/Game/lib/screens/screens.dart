@@ -21,17 +21,13 @@ import '../core/theme.dart';
 import '../widgets/pq_widgets.dart';
 import '../widgets/component_library.dart';
 import '../widgets/verified_level_image.dart';
-import '../widgets/waterfall_motion.dart';
-import '../widgets/reward_shine.dart';
 import '../widgets/home_action_buttons.dart';
 import '../widgets/puzzle_action_blocker.dart';
 import '../widgets/level_tile_lighting.dart';
 import '../widgets/mission_claim_button.dart';
 import '../widgets/world_card_lighting.dart';
 import '../widgets/avatar_picker.dart';
-import '../widgets/published_village_scene.dart';
 import '../widgets/world_progress.dart';
-import '../widgets/world_image_reveal.dart';
 import '../widgets/design_polish.dart';
 import '../widgets/life_effects.dart';
 import '../widgets/animated_logo_intro.dart';
@@ -43,6 +39,17 @@ import 'player_wallet_screen.dart';
 import 'friends_arena_screen.dart';
 import 'wheel_screen.dart';
 import 'daily_challenge_screen.dart';
+import '../features/haptics/haptics.dart' as mega_haptics;
+import '../features/home/mega_home.dart' as mega_home;
+import '../features/worlds/worlds.dart' as mega_worlds;
+import '../features/profile/profile.dart' as mega_profile;
+import '../features/shop/shop.dart' as mega_shop;
+import '../features/social/social.dart' as mega_social;
+import '../features/events/events.dart' as mega_events;
+import '../features/settings/settings.dart' as mega_settings;
+import '../features/onboarding/onboarding.dart' as onboarding;
+import '../features/variety/variety.dart' as variety;
+import '../features/polish/polish.dart' as polish;
 import '../core/content.dart';
 import '../core/studio_artwork.dart';
 import 'dart:typed_data';
@@ -87,6 +94,10 @@ const _screenTitles=<int, List<String>>{
   40:['خيارات الخصوصية','Privacy Consent'],
   41:['محفظتي','My Wallet'],42:['تحدي الأصدقاء','Friends Arena'],
   43:['عجلة الحظ اليومية','Daily Wheel'],44:['تحدي اليوم','Daily Challenge'],
+  45:['خريطة الرحلة','Journey Map'],46:['ملفي','My Profile'],
+  47:['المتجر الجديد','New Shop'],48:['المجتمع','Community'],
+  51:['ألبوم الملصقات والقرية','Sticker Album & Village'],
+  49:['الفعاليات','Events'],50:['الإعدادات الجديدة','New Settings'],
 };
 
 /// Ordered CMS levels only: never skip a locked or unpublished stage.
@@ -226,6 +237,27 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
     }finally{_visibleRefreshing=false;}
   }
   int _homeWorldIndex=0;
+  // MEGA settings (docs/27): one controller per screen-page state,
+  // created lazily from live session values, loaded from the same
+  // SharedPreferences keys the session already uses.
+  mega_settings.PqSettingsController? _megaSettingsController;
+  bool _megaSettingsLoaded=false;
+  // Wheel/daily home state: these fetch keys are not in Session's safe
+  // cache set, so the integrator keeps the last server response here.
+  Map<String,dynamic> _megaWheelState={},_megaDailyState={},_varietyState={},_monetizationState={};
+  // Retention/social hub (docs/33): server data only, loaded lazily on
+  // first open; null lists = not loaded yet (loading/error shown honestly,
+  // never sample rows). Keyed by bearer so account switches reload.
+  String? _socialBearer,_eventsBearer;
+  bool _socialLoading=false,_eventsLoading=false;
+  String? _socialError,_eventsError;
+  List<mega_social.SocialFriend>? _socialFriends;
+  List<mega_social.SocialGift> _socialGifts=const [];
+  mega_social.SocialClub? _socialClub;
+  List<mega_social.SocialLeagueEntry> _socialLeague=const [];
+  mega_social.SocialLeagueConfig _socialLeagueConfig=
+    const mega_social.SocialLeagueConfig();
+  List<mega_events.GameEvent>? _megaEventRows;
   late final PageController _homeScenePages;
   late final PageController _homeCollectionPages;
   late final PageController _collectionWorldPages;
@@ -358,6 +390,7 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
     if(mounted)setState((){}); // Lock input and reveal loading immediately.
     try{await body();if(!mounted){return;}if(next!=null) {if(next==2){_home();}else{_navigate(next);}} else {setState((){});}}
     catch (e) {
+      unawaited(mega_haptics.HapticsService.instance.errorShake());
       if (mounted) await showPuzzleMessage(context, _errorText(e), warning: true);
     }
     finally{
@@ -427,6 +460,7 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
   }
   String _title()=>s.arabic?_screenTitles[id]![0]:_screenTitles[id]![1];
   @override Widget build(BuildContext context){
+    s.noteScreen(id);
     if (id == 1) return _blocking(Scaffold(body: SafeArea(child: _splash())));
     if (id == 2) {
       return _blocking(Scaffold(
@@ -607,8 +641,298 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
     case 43:return WheelScreen(session:s);
     case 44:return DailyChallengeScreen(session:s,
       onPlay:(levelId)=>unawaited(_openDailyChallenge(levelId)));
+    case 45:return _megaJourney();
+    case 46:return _megaProfile();
+    case 47:return _megaShop();
+    case 48:return _megaSocial();
+    case 49:return _megaEvents();
+    case 50:return _megaSettingsScreen();
+    case 51:return variety.VarietyScreen(session:s);
     default:return PQEmpty(text:_title());
   }}
+  // ---- MEGA screens (cases 45-50, docs/20-27) ----
+  // Presentation only: unlocks/stars/balances stay server-authoritative,
+  // placeholder/empty data is labelled as such, and no callback here
+  // grants currency, items or progress locally.
+
+  Widget _megaJourney(){
+    final worldId='${widget.extra['world']??s.selectedWorldId}';
+    _kickHomeQuery('collections','collections');
+    final pictures=arr(s.cached('collections')['pictures']).map(obj).toList();
+    final starsByLevel={for(final picture in pictures)
+      '${picture['level_id']}':number(picture['best_stars']).clamp(0,3).toInt()};
+    final levels=s.levels
+      .where((level)=>level.worldId==worldId&&level.published).toList();
+    var currentAssigned=false;
+    final nodes=<mega_worlds.JourneyNodeData>[];
+    for(var i=0;i<levels.length;i++){
+      final level=levels[i];
+      final done=starsByLevel.containsKey(level.id);
+      final mega_worlds.JourneyNodeState state;
+      if(!level.unlocked){
+        state=mega_worlds.JourneyNodeState.locked;
+      }else if(done){
+        state=mega_worlds.JourneyNodeState.completed;
+      }else if(!currentAssigned){
+        currentAssigned=true;
+        state=mega_worlds.JourneyNodeState.current;
+      }else{
+        // Unlocked but not yet reached in sequence: shown as current-path.
+        state=mega_worlds.JourneyNodeState.current;
+      }
+      final title=localized(level.title,true);
+      nodes.add(mega_worlds.JourneyNodeData(
+        id:level.id,
+        titleAr:title.trim().isNotEmpty?title:'المرحلة ${level.code}',
+        displayCode:level.code,
+        state:state,
+        stars:starsByLevel[level.id]??0,
+        pieces:level.pieceCount,
+        isWorldGate:i==0));
+    }
+    return mega_worlds.JourneyMapScreen(
+      // Explicit nodes (possibly empty): never the preview sample data.
+      nodes:nodes,
+      worldTitleAr:_homeWorldTitle(worldId),
+      reducedMotion:s.reduceMotion,
+      onPlayNode:(node)=>unawaited(_navigate(5,{'level':node.id})),
+      onBack:()=>Navigator.maybePop(context));
+  }
+
+  Widget _megaProfile(){
+    _kickHomeQuery('collections','collections');
+    _kickHomeQuery('wheel-home','rewards/wheel');
+    final pictures=arr(s.cached('collections')['pictures']);
+    final level=number(s.player['level']);
+    return mega_profile.ProfileScreen(
+      showAppBar:false,
+      data:mega_profile.ProfileData(
+        displayName:s.displayName,
+        level:level>0?level:1,
+        // Frames are not server-owned yet: only "no frame" is selectable,
+        // the rest are honestly locked until the backend owns unlocks.
+        selectedFrame:mega_profile.AvatarFrameStyle.none,
+        frames:const [
+          mega_profile.AvatarFrameOption(
+            style:mega_profile.AvatarFrameStyle.none,name:'بدون إطار'),
+          mega_profile.AvatarFrameOption(
+            style:mega_profile.AvatarFrameStyle.classicGold,
+            name:'الذهبي الكلاسيكي',unlocked:false,
+            unlockHint:'يُفتح قريبًا من الخادم'),
+          mega_profile.AvatarFrameOption(
+            style:mega_profile.AvatarFrameStyle.royalCrown,
+            name:'التاج الملكي',unlocked:false,
+            unlockHint:'يُفتح قريبًا من الخادم'),
+        ],
+        stats:mega_profile.PlayerStats(
+          puzzlesSolved:pictures.length,
+          totalStars:s.authenticated?s.stars:0,
+          streakDays:number(_megaWheelState['streak_days'])),
+        // Achievements/collection need server data; empty beats sample.
+        achievements:const [],
+        collectionPages:const []),
+      // No server endpoints for frames/claims/sharing yet: null disables.
+      onFrameSelected:null,
+      onClaimAchievement:null,
+      onShareCardPng:null);
+  }
+
+  Widget _megaShop(){
+    void placeholderNotice()=>_notice(s.tr(
+      'المتجر الجديد للعرض التجريبي فقط حاليًا — الشراء الحقيقي من المتجر الحالي.',
+      'The new shop is a labelled preview for now — real purchases stay in the current shop.'));
+    return mega_shop.MegaShopScreen(
+      showAppBar:false,
+      // Clearly-badged placeholder catalog (docs/23): never fulfilled.
+      catalog:mega_shop.ShopCatalog.placeholder(),
+      balanceCoins:s.authenticated?s.coins:0,
+      balanceGems:s.authenticated?s.hints:0,
+      onPurchasePack:(_)=>placeholderNotice(),
+      onPurchaseBundle:(_)=>placeholderNotice(),
+      onPurchaseLimitedOffer:(_)=>placeholderNotice(),
+      onClaimPiggyBank:() async { placeholderNotice(); return false; },
+      onPurchaseRemoveAds:placeholderNotice,
+      onOpenWheel:()=>unawaited(_navigate(43)),
+      onOpenMissions:()=>unawaited(_navigate(8)),
+      reduceMotion:s.reduceMotion);
+  }
+
+  mega_social.RetentionSocialApi get _retentionSocial=>
+    mega_social.RetentionSocialApi(s.api);
+
+  Future<void> _loadSocial({bool force=false})async{
+    if(_socialLoading)return;
+    if(!s.authenticated||s.offline){
+      if(mounted)setState(()=>_socialError=s.tr(
+        'سجّل الدخول واتصل بالإنترنت لعرض المجتمع.',
+        'Sign in and connect to view the community.'));
+      return;
+    }
+    if(!force&&_socialFriends!=null&&_socialBearer==s.api.token)return;
+    _socialLoading=true;
+    if(mounted)setState(()=>_socialError=null);
+    final bearer=s.api.token;
+    try{
+      final api=_retentionSocial;
+      final results=await Future.wait(
+        [api.friendsLeaderboard(),api.gifts(),api.club(),api.league()]);
+      if(!mounted||s.api.token!=bearer)return;
+      final league=mega_social.leagueFromJson(results[3]);
+      setState((){
+        _socialBearer=bearer;
+        _socialFriends=arr(results[0]['rows']).map(obj)
+          .where((r)=>r['is_me']!=true)
+          .map((r)=>mega_social.SocialFriend(
+            id:'${r['player_id']}',name:'${r['name']??''}',
+            level:number(r['level'])>0?number(r['level']):1,
+            isOnline:r['online']==true)).toList();
+        _socialGifts=mega_social.giftsFromJson(results[1]);
+        _socialClub=mega_social.clubFromJson(results[2]);
+        _socialLeague=league.entries;
+        _socialLeagueConfig=league.config;
+      });
+    }catch(e){
+      if(mounted&&s.api.token==bearer)
+        setState(()=>_socialError=_errorText(e));
+    }finally{_socialLoading=false;}
+  }
+
+  Future<void> _loadEvents({bool force=false})async{
+    if(_eventsLoading)return;
+    if(!s.authenticated||s.offline){
+      if(mounted)setState(()=>_eventsError=s.tr(
+        'سجّل الدخول واتصل بالإنترنت لعرض الفعاليات.',
+        'Sign in and connect to view events.'));
+      return;
+    }
+    if(!force&&_megaEventRows!=null&&_eventsBearer==s.api.token)return;
+    _eventsLoading=true;
+    if(mounted)setState(()=>_eventsError=null);
+    final bearer=s.api.token;
+    try{
+      final data=await _retentionSocial.events();
+      if(!mounted||s.api.token!=bearer)return;
+      setState((){_eventsBearer=bearer;
+        _megaEventRows=mega_social.eventsFromJson(data);});
+    }catch(e){
+      if(mounted&&s.api.token==bearer)
+        setState(()=>_eventsError=_errorText(e));
+    }finally{_eventsLoading=false;}
+  }
+
+  Widget _megaLoading(String ar,String en)=>Center(child:Column(
+    mainAxisSize:MainAxisSize.min,children:[
+      const CircularProgressIndicator(),
+      const SizedBox(height:12),Text(s.tr(ar,en))]));
+
+  Widget _megaSocial(){
+    if(_socialBearer!=s.api.token){_socialFriends=null;_socialError=null;}
+    if(_socialFriends==null&&!_socialLoading&&_socialError==null)
+      unawaited(Future.microtask(_loadSocial));
+    if(_socialFriends==null){
+      if(_socialError!=null)return Center(child:PQEmpty(
+        text:_socialError!,retry:()=>unawaited(_loadSocial(force:true))));
+      return _megaLoading('جارٍ تحميل المجتمع…','Loading community…');
+    }
+    return mega_social.SocialHubScreen(
+      // Real server rows (docs/33); empty lists are the server's answer,
+      // shown with the hub's friendly empty states — no fake rows.
+      friends:_socialFriends!,gifts:_socialGifts,club:_socialClub,
+      leagueEntries:_socialLeague,leagueConfig:_socialLeagueConfig,
+      quality:_life,
+      callbacks:mega_social.SocialCallbacks(
+        onSendGift:(friend)async{
+          final id=int.tryParse(friend.id); if(id==null)return false;
+          try{await _retentionSocial.sendGift(id);
+            await _loadSocial(force:true); return true;}
+          catch(e){if(mounted)_notice(_errorText(e)); return false;}
+        },
+        onClaimGift:(gift)async{
+          try{await _retentionSocial.claimGift(gift.id);
+            await _loadSocial(force:true); return true;}
+          catch(e){if(mounted)_notice(_errorText(e)); return false;}
+        },
+        // Invite/challenge creation lives in the existing Friends Arena.
+        onInviteFriend:()=>unawaited(_navigate(42)),
+        onChallengeFriend:(_)=>unawaited(_navigate(42)),
+        onRefresh:()=>_loadSocial(force:true)),
+      onBack:()=>Navigator.maybePop(context));
+  }
+
+  Widget _megaEvents(){
+    if(_eventsBearer!=s.api.token){_megaEventRows=null;_eventsError=null;}
+    if(_megaEventRows==null&&!_eventsLoading&&_eventsError==null)
+      unawaited(Future.microtask(_loadEvents));
+    if(_megaEventRows==null){
+      if(_eventsError!=null)return Center(child:PQEmpty(
+        text:_eventsError!,retry:()=>unawaited(_loadEvents(force:true))));
+      return _megaLoading('جارٍ تحميل الفعاليات…','Loading events…');
+    }
+    return mega_events.EventCalendarScreen(
+      // Server schedule (docs/33 GET events); empty = no events scheduled.
+      events:_megaEventRows!,
+      today:DateTime.now(),
+      onBack:()=>Navigator.maybePop(context));
+  }
+
+  Widget _megaSettingsScreen(){
+    final controller=_megaSettingsController??=
+      mega_settings.PqSettingsController(
+        initial:mega_settings.PqSettingsState(
+          language:s.arabic
+            ?mega_settings.PqAppLanguage.arabic
+            :mega_settings.PqAppLanguage.english,
+          musicEnabled:s.musicEnabled,musicVolume:s.musicVolume,
+          soundEnabled:s.soundEnabled,sfxVolume:s.sfxVolume,
+          hapticsEnabled:s.hapticsEnabled,
+          lifeEffectsEnabled:s.lifeEffectsEnabled,
+          guideEnabled:s.guideEnabled,
+          analyticsEnabled:s.analyticsEnabled,
+          reducedMotion:s.reduceMotion,
+          graphicsQuality:s.lowEndMode
+            ?mega_settings.PqGraphicsQuality.low
+            :mega_settings.PqGraphicsQuality.medium),
+        onChanged:(state){
+          // Mirror into the live session (same SharedPreferences keys are
+          // persisted by the controller). Analytics opt-out keeps using
+          // the existing settings toggle so its queue-clearing runs.
+          s.arabic=state.arabic;
+          s.reduceMotion=state.reducedMotion;
+          s.soundEnabled=state.soundEnabled;
+          s.musicEnabled=state.musicEnabled;
+          s.musicVolume=state.musicVolume;
+          s.sfxVolume=state.sfxVolume;
+          s.hapticsEnabled=state.hapticsEnabled;
+          s.lifeEffectsEnabled=state.lifeEffectsEnabled;
+          s.guideEnabled=state.guideEnabled;
+          s.lowEndMode=
+            state.graphicsQuality==mega_settings.PqGraphicsQuality.low;
+          unawaited(PqAudio.instance.applySettings(
+            musicEnabled:state.musicEnabled,sfxEnabled:state.soundEnabled,
+            musicVolume:state.musicVolume,sfxVolume:state.sfxVolume));
+          mega_haptics.HapticsService.instance.applySessionSettings(
+            enabled:state.hapticsEnabled,reducedMotion:state.reducedMotion);
+        });
+    if(!_megaSettingsLoaded){
+      _megaSettingsLoaded=true;
+      unawaited(controller.load());
+    }
+    return mega_settings.PqSettingsScreen(
+      controller:controller,
+      accountName:s.displayName,
+      accountSubtitle:s.guest?s.tr('حساب ضيف','Guest account'):'${s.player['email']??''}',
+      offline:s.offline,
+      onAccountTap:()=>unawaited(_navigate(26)),
+      onPrivacyTap:()=>unawaited(_navigate(28)),
+      // Replay the interactive tutorial with Noor from Settings.
+      onReplayTutorial:()=>unawaited(onboarding.openOnboarding(context,
+        arabic:s.arabic,reduceMotion:s.reduceMotion,
+        lowEndMode:s.lowEndMode,replay:true)),
+      // Cache clearing deferred: null disables it rather than risking
+      // account/progress data (docs/27 contract).
+      onClearCache:null);
+  }
+
   bool _openingArenaAttempt=false;
   Future<void> _openArenaAttempt(String challengeId,String levelId,String mode)async{
     if(_openingArenaAttempt||s.activeGameplayChallenge!=null||s.offline||s.reauthenticationRequired)return;
@@ -947,233 +1271,178 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
     },
   );
 
-  Widget _homeWorldStrip(List<String> ids,Map<String,dynamic> data,double scale)=>
-    SizedBox(height:54*scale,child:PageView.builder(
-      key:const ValueKey('home-collection-world-carousel'),
-      controller:_homeCollectionPages,
-      itemCount:ids.length,
-      onPageChanged:(index)=>_onHomeSlide(index,fromPicture:false),
-      itemBuilder:(context,index) {
-        final worldId=ids[index],progress=_progressFor(worldId,data);
-        return Container(
-          margin:EdgeInsets.symmetric(horizontal:12*scale,vertical:4*scale),
-          decoration:BoxDecoration(
-            gradient:const LinearGradient(colors:[Color(0xFF542181),Color(0xFF211344)]),
-            borderRadius:BorderRadius.circular(15),
-            border:Border.all(color:PQColors.gold.withValues(alpha:.75))),
-          child:Material(color:Colors.transparent,child:InkWell(
-            key:ValueKey('home-collection-open-$worldId'),
-            borderRadius:BorderRadius.circular(15),
-            onTap:()=>unawaited(_navigate(9)),
-            child:Padding(
-              padding:EdgeInsets.symmetric(horizontal:12*scale),
-              child:Row(children:[
-                Image.asset('assets/design/art/rewards/treasure_chest.png',
-                  width:34*scale,height:34*scale,fit:BoxFit.contain),
-                SizedBox(width:7*scale),
-                Expanded(child:Text(s.tr('المكافأة القادمة','Next reward'),
-                  maxLines:1,overflow:TextOverflow.ellipsis,
-                  style:TextStyle(fontSize:12*scale,fontWeight:FontWeight.w800))),
-                Icon(Icons.extension_rounded,color:PQColors.gold,size:18*scale),
-                SizedBox(width:5*scale),
-                Text(progress.confirmed
-                    ?'${progress.completed}/${progress.total}':'—',
-                  textDirection:TextDirection.ltr,
-                  style:TextStyle(fontSize:14*scale,color:PQColors.gold,
-                    fontWeight:FontWeight.w900)),
-                if(ids.length>1)...[
-                  SizedBox(width:6*scale),
-                  Text('${index+1}/${ids.length}',textDirection:TextDirection.ltr,
-                    style:TextStyle(fontSize:10*scale,color:PQColors.muted)),
-                ],
-              ]),
-            ),
-          )),
-        );
-      },
-    ));
-
-  /// Daily-wheel entry on home, wired to the existing server state
-  /// (GET rewards/wheel: free_spin_available + next_reset_at). Read-only:
-  /// the wheel screen itself remains the authority for taking a spin, and
-  /// unauthenticated/offline players simply get the visual entry point.
-  /// The countdown is computed at build time and refreshed whenever home
-  /// rebuilds or is returned to (see _navigate), never by a local timer
-  /// claiming a spin the server has not granted.
-  Widget _homeWheelEntry(double scale){
-    final height=math.max(48.0,54*scale);
-    Widget entry(String status,{bool free=false})=>HomeWheelEntry(
-      title:s.tr('عجلة الحظ اليومية','Daily Wheel'),
-      statusLabel:status,freeAvailable:free,height:height,
-      onTap:()=>unawaited(_navigate(43)));
-    final generic=s.tr('لفّ كل يوم واكسب عملات وتلميحات',
-      'Spin daily for coins & hints');
-    if(!s.authenticated||s.offline)return entry(generic);
-    return FutureBuilder<Map<String,dynamic>>(
-      future:_queries.putIfAbsent('wheel-home',
-        ()=>s.fetch('wheel-home','rewards/wheel',background:true)),
-      builder:(context,snapshot){
-        final state=snapshot.data;
-        if(state==null)return entry(generic);
-        if(state['enabled']!=true){
-          return entry(s.tr('غير متاحة حاليًا','Not available right now'));
-        }
-        if(state['free_spin_available']==true){
-          final day=number(state['next_streak_day'],1);
-          return Stack(children:[
-            entry(s.tr('لفتك المجانية جاهزة — يوم $day من السلسلة',
-              'Free spin ready — streak day $day'),free:true),
-            GuideTipTrigger(session:s,context:GuideContext.wheelReady,
-              when:true,onAction:(){if(mounted)unawaited(_navigate(43));}),
-          ]);
-        }
-        final reset=DateTime.tryParse('${state['next_reset_at']??''}');
-        if(reset==null){
-          return entry(s.tr('استخدمت لفة اليوم — عد غدًا',
-            "Today's free spin used — come back tomorrow"));
-        }
-        final remaining=reset.toUtc().difference(DateTime.now().toUtc());
-        final countdown=formatWheelCountdown(remaining);
-        return entry(s.tr('اللفة المجانية القادمة بعد $countdown',
-          'Next free spin in $countdown'));
+  /// Kick a background query once and rebuild home when it lands, so the
+  /// MegaHome daily hub fills in from real server state (read-only here;
+  /// wheel/daily/missions screens stay the authority for acting).
+  void _kickHomeQuery(String key,String endpoint){
+    if(!s.authenticated||s.offline||_queries.containsKey(key))return;
+    final future=s.fetch(key,endpoint,background:true);
+    _queries[key]=future;
+    unawaited(future.then((data) {
+      if(!mounted)return;
+      setState((){
+        if(key=='wheel-home')_megaWheelState=data;
+        if(key=='daily-home')_megaDailyState=data;
+        if(key=='variety-home')_varietyState=data;
+        if(key=='monetization-home'){_monetizationState=data;
+          PuzzleAdPolicy.instance.applyMonetizationState(data);}
       });
+    },onError:(Object _) {}));
   }
 
-  /// Daily-challenge entry on home, wired to the server state
-  /// (GET daily-challenge). Read-only here: the daily screen and the
-  /// server remain the authority for starting/claiming.
-  Widget _homeDailyEntry(double scale){
-    final height=math.max(48.0,54*scale);
-    Widget entry(String status,{bool ready=false})=>HomeWheelEntry(
-      entryKey:const ValueKey('home-daily-entry'),
-      title:s.tr('تحدي اليوم','Daily Challenge'),
-      statusLabel:status,freeAvailable:ready,height:height,
-      onTap:()=>unawaited(_navigate(44)));
-    final generic=s.tr('لغز واحد لكل اللاعبين اليوم','One puzzle for everyone today');
-    if(!s.authenticated||s.offline)return entry(generic);
-    return FutureBuilder<Map<String,dynamic>>(
-      future:_queries.putIfAbsent('daily-home',
-        ()=>s.fetch('daily-home','daily-challenge',background:true)),
-      builder:(context,snapshot){
-        final state=snapshot.data;
-        if(state==null)return entry(generic);
-        if(state['enabled']!=true||state['available']!=true){
-          return entry(s.tr('غير متاح حاليًا','Not available right now'));
-        }
-        final entryState='${obj(state['entry'])['state']??''}';
-        if(entryState=='completed'){
-          return entry(obj(state['entry'])['claimable']==true
-            ?s.tr('مكافأتك جاهزة للاستلام','Your reward is ready to claim')
-            :s.tr('أكملت تحدي اليوم','Today\'s challenge completed'),
-            ready:obj(state['entry'])['claimable']==true);
-        }
-        if(entryState=='timed_out'){
-          return entry(s.tr('انتهى وقت محاولة اليوم','Today\'s attempt timed out'));
-        }
-        if(entryState=='playing'||entryState=='paused'){
-          return entry(s.tr('أكمل محاولتك المؤقّتة','Resume your timed attempt'),ready:true);
-        }
-        return Stack(children:[
-          entry(s.tr('تحدي اليوم جاهز — العب الآن','Today\'s challenge is ready'),ready:true),
-          GuideTipTrigger(session:s,context:GuideContext.dailyChallenge,
-            when:true,onAction:(){if(mounted)unawaited(_navigate(44));}),
-        ]);
-      });
+  /// MEGA entry chips (docs/19-27): every new screen is reachable from home.
+  Widget _megaEntry(IconData icon,String label,Future<void> Function() go)=>
+    Padding(padding:const EdgeInsetsDirectional.only(end:8),child:ActionChip(
+      avatar:Icon(icon,size:18,color:PQColors.gold),
+      label:Text(label,maxLines:1),
+      onPressed:()=>unawaited(go())));
+  String _varietyHomeLabel(){
+    final summary=variety.VarietyHomeSummary(_varietyState);
+    final base=s.tr('ألبوم الملصقات','Sticker Album');
+    if(!summary.enabled)return base;
+    if(summary.hasClaimable)
+      return '$base 🎁${summary.claimableWorlds}';
+    return '$base ${summary.stickersOwned}/${summary.stickersTotal} ⭐${summary.totalStars}';
   }
+  Widget _megaEntryRow(String activeWorld)=>SizedBox(height:46,
+    child:ListView(scrollDirection:Axis.horizontal,
+      padding:const EdgeInsets.symmetric(horizontal:12,vertical:4),
+      children:[
+        _megaEntry(Icons.map_rounded,s.tr('خريطة الرحلة','Journey Map'),
+          ()=>_navigate(45,{'world':activeWorld})),
+        _megaEntry(Icons.badge_rounded,s.tr('ملفي','My Profile'),()=>_navigate(46)),
+        _megaEntry(Icons.storefront_rounded,s.tr('المتجر الجديد','New Shop'),()=>_navigate(47)),
+        _megaEntry(Icons.groups_rounded,s.tr('المجتمع','Community'),()=>_navigate(48)),
+        _megaEntry(Icons.event_rounded,s.tr('الفعاليات','Events'),()=>_navigate(49)),
+        _megaEntry(Icons.tune_rounded,s.tr('الإعدادات','Settings'),()=>_navigate(50)),
+        _megaEntry(Icons.collections_rounded,s.tr('المجموعة','Collections'),()=>_navigate(9)),
+        _megaEntry(Icons.auto_awesome_rounded,
+          _varietyHomeLabel(),()=>_navigate(51)),
+      ]));
 
-  /// The panorama and the collection strip swipe in sync; home never scrolls
-  /// vertically. The server's published world set defines selectable pages.
+  /// MEGA home (docs/19): «لما افتح ال application احس ان الدنيا اختلفت».
+  /// MegaHomeScreen replaces the old panorama body; the bottom navigation,
+  /// footer banner (main.dart) and guide triggers stay as wrappers, and
+  /// the offline-download CTA is kept below so no existing flow is lost.
+  /// All values are real session/server state or safe defaults; the
+  /// screen grants nothing and every tap routes to an existing flow.
   Widget _homeScreen()=>LayoutBuilder(builder:(context,space){
     final scale=(space.maxHeight/844).clamp(.63,1.0).toDouble();
     final ids=_homeWorldIds();
     final active=ids[_homeWorldIndex.clamp(0,ids.length-1)];
+    _kickHomeQuery('wheel-home','rewards/wheel');
+    _kickHomeQuery('daily-home','daily-challenge');
+    _kickHomeQuery('missions','missions');
+    _kickHomeQuery('variety-home','variety/state');
+    _kickHomeQuery('monetization-home','monetization/state');
     final future=s.authenticated&&!s.offline
       ?_queries.putIfAbsent('collections',()=>s.fetch('collections','collections'))
       :null;
     return FutureBuilder<Map<String,dynamic>>(future:future,builder:(context,snapshot){
       final data=s.authenticated
         ?(snapshot.data??s.cached('collections')):<String,dynamic>{};
+      final wheel=_megaWheelState;
+      final dailyState=_megaDailyState;
+      final missions=arr(s.cached('missions')['missions']).map(obj).toList();
+      final level=number(s.player['level']);
       return Column(children:[
         // Guide: a claimable mission is worth one quiet tip a day.
-        // Shares the footer badge's cached 'missions' query, so this
-        // adds no extra request.
         if(s.authenticated&&!s.offline)
           FutureBuilder<Map<String,dynamic>>(
             future:_queries.putIfAbsent('missions',
               ()=>s.fetch('missions','missions')),
             builder:(context,snapshot){
-              final data=snapshot.data??s.cached('missions');
-              final claimable=arr(data['missions']).map(obj)
+              final missionData=snapshot.data??s.cached('missions');
+              final claimable=arr(missionData['missions']).map(obj)
                 .any((m)=>m['eligible']==true && m['claimed']!=true);
               return GuideTipTrigger(session:s,
                 context:GuideContext.missionClaimable,when:claimable,
                 onAction:(){if(mounted)unawaited(_navigate(8));});
             }),
-        Padding(padding:EdgeInsets.symmetric(horizontal:12*scale),child:_homeHeader(scale)),
+        if(s.authenticated&&!s.offline&&wheel['enabled']==true&&
+            wheel['free_spin_available']==true)
+          GuideTipTrigger(session:s,context:GuideContext.wheelReady,
+            when:true,onAction:(){if(mounted)unawaited(_navigate(43));}),
+        if(s.authenticated&&!s.offline&&dailyState['enabled']==true&&
+            dailyState['available']==true&&
+            '${obj(dailyState['entry'])['state']??''}'=='')
+          GuideTipTrigger(session:s,context:GuideContext.dailyChallenge,
+            when:true,onAction:(){if(mounted)unawaited(_navigate(44));}),
         SizedBox(height:math.max(17,22*scale),
           child:_recentActivityTicker(scale)),
-        SizedBox(height:5*scale),
+        mega_shop.MonetizationHomeBanner(
+          state:mega_shop.MonetizationState.fromJson(_monetizationState),
+          onTap:()=>unawaited(_navigate(11))),
+        Expanded(child:mega_home.MegaHomeScreen(
+          player:mega_home.MegaHomePlayer(
+            name:s.displayName,
+            coins:s.authenticated?s.coins:0,
+            // No gems in the live economy: hints, relabelled (docs/19).
+            gems:s.authenticated?s.hints:0,
+            level:level>0?level:1,
+            // No XP getter in session yet: safe defaults, never invented.
+            xp:0,xpForNextLevel:100),
+          gemLabel:s.tr('تلميحات','Hints'),
+          worlds:[
+            for(final worldId in ids)
+              mega_home.MegaHomeWorld(
+                id:worldId,
+                title:_homeWorldTitle(worldId),
+                completedLevels:_progressFor(worldId,data).completed,
+                totalLevels:_progressFor(worldId,data).total,
+                gradient:switch(worldId){
+                  'snow_land'=>const [Color(0xFF2B5EA7),Color(0xFFBFE3FF)],
+                  'desert_ruins'=>const [Color(0xFF9A5B1E),Color(0xFFF2C879)],
+                  _=>const [Color(0xFF1F6F4A),Color(0xFF8ED081)],
+                },
+                icon:switch(worldId){
+                  'snow_land'=>Icons.ac_unit_rounded,
+                  'desert_ruins'=>Icons.temple_buddhist_rounded,
+                  _=>Icons.park_rounded,
+                }),
+          ],
+          initialWorldIndex:_homeWorldIndex.clamp(0,ids.length-1),
+          daily:mega_home.MegaHomeDaily(
+            wheelFreeSpin:wheel['enabled']==true &&
+              wheel['free_spin_available']==true,
+            dailyChallengeDone:
+              '${obj(dailyState['entry'])['state']??''}'=='completed',
+            missionsDone:missions.where((m)=>m['claimed']==true).length,
+            missionsTotal:missions.length,
+            missionsClaimable:missions
+              .where((m)=>m['eligible']==true && m['claimed']!=true).length,
+            streakDays:number(wheel['streak_days'])),
+          event:null,
+          loading:snapshot.connectionState==ConnectionState.waiting &&
+            data.isEmpty,
+          reduceMotion:s.reduceMotion,
+          textDirection:s.arabic?TextDirection.rtl:TextDirection.ltr,
+          quickPlaySubtitle:s.tr('أكمل: ${_homeWorldTitle(active)}',
+            'Continue: ${_homeWorldTitle(active)}'),
+          onQuickPlay:()=>unawaited(_openHomeWorldLevels(active)),
+          onWorldTap:(world)=>unawaited(_openHomeWorldLevels(world.id)),
+          onWorldChanged:(index)=>_onHomeSlide(index,fromPicture:true),
+          onWheelTap:()=>unawaited(_navigate(43)),
+          onDailyChallengeTap:()=>unawaited(_navigate(44)),
+          onMissionsTap:()=>unawaited(_navigate(8)),
+          onStreakTap:()=>unawaited(_navigate(43)),
+          onWalletTap:()=>unawaited(_navigate(41)),
+          // Tapping Noor on home resumes/replays her tutorial.
+          onNoorTap:()=>unawaited(onboarding.openOnboarding(context,
+            arabic:s.arabic,reduceMotion:s.reduceMotion,
+            lowEndMode:s.lowEndMode,replay:true)),
+          onRetryEmpty:()=>setState(() {}),
+        )),
+        _megaEntryRow(active),
+        // Existing offline-download flow, kept reachable under the new home.
         Padding(padding:EdgeInsets.symmetric(horizontal:12*scale),
-          child:_villageProgress(scale,active,_progressFor(active,data))),
-        SizedBox(height:5*scale),
-        Expanded(child:LayoutBuilder(builder:(context,area)=>PageView.builder(
-          key:const ValueKey('home-world-carousel'),
-          controller:_homeScenePages,
-          itemCount:ids.length,
-          onPageChanged:(index)=>_onHomeSlide(index,fromPicture:true),
-          itemBuilder:(context,index){
-            final worldId=ids[index];
-            final progress=_progressFor(worldId,data);
-            return Semantics(
-              button:true,
-              label:_homeWorldTitle(worldId)+' · '+
-                (progress.confirmed?'${progress.percent}%':'—')+' · '+
-                s.tr('افتح المراحل','Open stages'),
-              child:InkWell(
-                key:ValueKey('home-open-world-$worldId'),
-                onTap:()=>unawaited(_openHomeWorldLevels(worldId)),
-                child:ClipRect(child:WorldImageReveal(
-                  percent:progress.percent,
-                  // A single panorama, with the confirmed portion completely lit.
-                  child:IgnorePointer(child:_villageScene(area.maxHeight,
-                    worldId:worldId))))));
-          },
-        ))),
-        // Independent fantasy actions: identical measured height, distinct
-        // taps. Play is the primary action, so it is wider and taller
-        // than before; the offline action keeps its own touch target.
-        SizedBox(height:math.max(54.0,84*scale),
-          child:Padding(
-            padding:EdgeInsets.symmetric(horizontal:12*scale),
-            child:LayoutBuilder(builder:(context,buttonBounds){
-              final actionHeight=buttonBounds.maxHeight;
-              return Row(children:[
-                Expanded(flex:3,child:HomePlayButton(
-                  height:actionHeight,
-                  label:s.tr('العب','Play'),
-                  onPressed:()=>unawaited(_openHomeWorldLevels(active)))),
-                SizedBox(width:10*scale),
-                Expanded(flex:2,child:_worldDownloadCta(
-                  active,scale,visualHeight:actionHeight)),
-              ]);
-            }),
-          ),
-        ),
-        SizedBox(height:6*scale),
-        Padding(padding:EdgeInsets.symmetric(horizontal:12*scale),
-          child:Row(children:[
-            Expanded(child:_homeWheelEntry(scale)),
-            SizedBox(width:8*scale),
-            Expanded(child:_homeDailyEntry(scale)),
-          ])),
-        SizedBox(height:2*scale),
-        _homeWorldStrip(ids,data,scale),
+          child:_worldDownloadCta(active,scale,visualHeight:52*scale)),
+        SizedBox(height:4*scale),
         if(s.offline)Padding(padding:EdgeInsets.only(bottom:2*scale),
           child:Text(s.tr('اللعب المحلي متاح — المكافآت تتطلب الاتصال',
               'Local play available — rewards require internet'),
             maxLines:1,overflow:TextOverflow.ellipsis,
             style:TextStyle(color:PQColors.muted,fontSize:10*scale))),
-        // QA controls are explicitly tapped; do not autoplay test ads.
         if(RewardedAdsService.canPreviewTestAd)
           SizedBox(height:32*scale,child:Row(children:[
             Expanded(child:TextButton.icon(
@@ -1213,291 +1482,9 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
           style:TextStyle(color:PQColors.gold,fontSize:math.max(9,10*scale),fontWeight:FontWeight.bold)))),
     );
   }
-  Widget _homeHeader(double scale){
-    final avatar='${s.player['avatar']??''}';
-    final avatarPath=avatar.isNotEmpty&&RegExp(r'^[a-z0-9_]+$').hasMatch(avatar)
-      ?'assets/design/art/characters/avatars/$avatar.png'
-      :'assets/design/art/characters/hero_avatar.png';
-    return SizedBox(height:64*scale,child:Directionality(textDirection:TextDirection.ltr,child:Row(children:[
-      Semantics(button:true,label:s.tr('حسابي','My account'),child:InkWell(
-        onTap:()=>_navigate(26),borderRadius:BorderRadius.circular(32),
-        child:Stack(clipBehavior:Clip.none,children:[
-          Container(
-          padding:const EdgeInsets.all(3),
-          decoration:BoxDecoration(shape:BoxShape.circle,
-            border:Border.all(width:3,color:(s.offline||s.offlineGuest||s.serverReachable==false)
-              ?const Color(0xFFE53935)
-              :s.serverReachable==null?const Color(0xFFFFA726):const Color(0xFF22D653))),
-          child:ClipOval(child:Image.asset(avatarPath,
-            width:52*scale,height:52*scale,fit:BoxFit.cover,
-            errorBuilder:(context,error,stack)=>Image.asset(
-              'assets/design/art/characters/hero_avatar.png',
-              width:52*scale,height:52*scale,fit:BoxFit.cover)))),
-          if(s.authenticated &&
-              arr(s.cached('collections')['achievements']).contains('crown_10_coins'))
-            Positioned(top:-9,right:-6,child:Text('👑',
-              style:TextStyle(fontSize:24*scale,
-                shadows:const [Shadow(color:Colors.black87,blurRadius:4)]))),
-        ]),
-      )),
-      SizedBox(width:8*scale),Expanded(child:Column(
-        mainAxisAlignment:MainAxisAlignment.center,
-        crossAxisAlignment:CrossAxisAlignment.start,
-        children:[
-          Text(s.displayName,maxLines:1,overflow:TextOverflow.ellipsis,
-            style:Theme.of(context).textTheme.titleSmall?.copyWith(
-              fontWeight:FontWeight.w900)),
-          if(number(s.player['level'])>0)
-            Text('Lv. ${number(s.player['level'])}',textDirection:TextDirection.ltr,
-              style:TextStyle(color:PQColors.gold,fontSize:11*scale,
-                fontWeight:FontWeight.w800)),
-        ],
-      )),
-      _languageIcon(),
-      IconButton(
-        key:const ValueKey('home-ranking-button'),
-        onPressed:()=>unawaited(_navigate(10)),
-        padding:EdgeInsets.zero,
-        constraints:const BoxConstraints.tightFor(width:32,height:38),
-        tooltip:s.tr('الترتيب الأسبوعي','Weekly leaderboard'),
-        icon:Icon(Icons.emoji_events_rounded,color:PQColors.gold,size:23*scale)),
-      SizedBox(width:3*scale),Container(width:146*scale,height:64*scale,padding:EdgeInsets.symmetric(horizontal:10*scale,vertical:5*scale),
-        decoration: BoxDecoration(
-          gradient:LinearGradient(
-            begin:AlignmentDirectional.topStart,
-            end:AlignmentDirectional.bottomEnd,
-            colors:[PQColors.surface.withValues(alpha:.92),
-              PQColors.background.withValues(alpha:.78)]),
-          border:Border.all(color:PQColors.gold.withValues(alpha:.38)),
-          boxShadow:const [BoxShadow(color:Color(0x55000000),
-            blurRadius:8,offset:Offset(0,3))],
-          borderRadius: BorderRadius.circular(20)),
-        child:Column(mainAxisAlignment:MainAxisAlignment.spaceEvenly,children:[
-          _homeBalance('coin',s.tr('العملات','Coins'),s.authenticated?s.coins:null,scale),
-          Divider(height:1,color:PQColors.muted.withValues(alpha:.2)),
-          _homeBalance('hint',s.tr('التلميحات','Hints'),s.authenticated?s.hints:null,scale),
-        ])),
-    ])));
-  }
-  Widget _homeBalance(String icon,String label,int? amount,double scale)=>
-    Semantics(label:'$label: ${amount?.toString()??'—'}',child:Row(children:[
-    Image.asset('assets/design/art/rewards/${icon=='coin'?'coins_stack':'hint_bulb'}.png',
-      width:24*scale,height:24*scale,fit:BoxFit.contain,excludeFromSemantics:true),
-    SizedBox(width:7*scale),Expanded(child:Text(label,maxLines:1,overflow:TextOverflow.ellipsis,
-      style:TextStyle(fontSize:11*scale,color:PQColors.muted))),
-    // Amount scales down instead of overflowing the pill on narrow phones
-    // or with very large balances.
-    Flexible(child:FittedBox(fit:BoxFit.scaleDown,
-      alignment:AlignmentDirectional.centerEnd,
-      child:RewardShine(gold:true,enabled:!s.reduceMotion && !MediaQuery.disableAnimationsOf(context),
-      child:Text(amount?.toString()??'—',textDirection:TextDirection.ltr,
-        maxLines:1,style:TextStyle(fontSize:14*scale,
-        fontWeight:FontWeight.w800,color:PQColors.gold,
-        shadows:const [Shadow(color:Color(0x66FFBB31),blurRadius:6)]))))),
-  ]));
-  Future<void> _chooseVillageOutsidePicture() async {
-    final scenes=s.villagesForWorld(s.selectedWorldId);
-    if(scenes.length<2)return;
-    final selection=await showModalBottomSheet<String>(
-      context:context,builder:(ctx)=>SafeArea(
-        child:ListView(shrinkWrap:true,children:[
-          for(final scene in scenes)
-            ListTile(
-              title:Text(localized(scene['title'],s.arabic)),
-              selected:scene['id']==s.selectedVillageId,
-              onTap:()=>Navigator.pop(ctx,scene['id'] as String),
-            ),
-        ]),
-      ),
-    );
-    if(selection!=null){
-      await s.chooseVillage(selection);
-      if(mounted)setState((){});
-    }
-  }
-
-  Widget _villageScene(double height,{String? worldId})=>FutureBuilder<Map<String,dynamic>>(
-    future:s.authenticated&&!s.offline?_queries.putIfAbsent('village',()=>s.fetch('village','village')):null,
-    builder:(context,snapshot){
-      final live=obj(snapshot.data).isNotEmpty?obj(snapshot.data):s.cached('village');
-      final buildings=arr(live['buildings']);
-      final currentWorld=worldId??s.selectedWorldId;
-      final scenes=s.villagesForWorld(currentWorld);
-      if(scenes.isNotEmpty){
-        final selected=scenes.where((e)=>e['id']==s.selectedVillageId).toList();
-        // The dashboard's restoration map is the primary scene by default.
-        // Preserve an explicit per-world village choice if the player made one.
-        final scene=selected.isNotEmpty?selected.first:scenes.firstWhere(
-          (v)=>obj(v['payload'])['mode']=='restoration_map',
-          orElse:()=>scenes.first);
-        return SizedBox(height:height,width:double.infinity,
-          child:ParallaxLayers(quality:_life,layers:[
-            ParallaxLayer(child:PublishedVillageScene(
-            scene:scene,scenes:scenes,assets:s.publishedStudioAssets,
-            showSceneSelector:false,
-            buildings:buildings,
-            worldBackgroundAssetId:(
-              _publishedWorldArt(currentWorld)['background_asset_id']??
-              _publishedWorldArt(currentWorld)['cover_asset_id']??'').toString(),
-            restoration:obj(obj(live['restoration'])[scene['id']]),
-            onRestore:s.offline?null:(zoneId){
-              final sceneId=(scene['id']??'').toString();
-              unawaited(_perform(() async {
-                await s.mutate('village/scenes/'+sceneId+'/restore',
-                  {'zone_id':zoneId});
-                _queries.remove('village');
-              }));
-            },
-            onSelect:(id){unawaited(s.chooseVillage(id));setState((){});},
-            onBuildingTap:(buildingId)=>_navigate(32,{'building':buildingId}),
-            )),
-            ParallaxLayer(depth:1.7,child:VillageAliveOverlay(quality:_life)),
-          ]));
-      }
-      // Do not show Green Valley's village on Snow Land or another world.
-      // Without a published village_scene, only show this world's artwork.
-      if(currentWorld!='green_valley'){
-        final worldId=currentWorld;
-        final artwork=_publishedWorldArt(worldId);
-        final background=(artwork['background_asset_id']??
-          artwork['cover_asset_id']??'').toString();
-        final bundledWorld=switch(worldId){
-          'snow_land'=>'snow_land',
-          'desert_ruins'=>'desert_city',
-          _=>'',
-        };
-        return ClipRRect(
-          key:ValueKey('village-world-map-$worldId'),
-          borderRadius:BorderRadius.circular(18),
-          // Never paint labels across a world image, even before its
-          // restoration_map is published. Status remains in the dashboard.
-          child:ParallaxLayers(quality:_life,layers:[
-            ParallaxLayer(child:_verifiedStudioArtwork(background,
-              fallback:bundledWorld.isEmpty
-                ?const ColoredBox(color:Color(0xFF263C62))
-                :Image.asset('assets/design/art/worlds/$bundledWorld.png',
-                  fit:BoxFit.cover,
-                  errorBuilder:(_,__,___)=>const ColoredBox(
-                    color:Color(0xFF263C62))),
-              fit:BoxFit.cover)),
-            ParallaxLayer(depth:1.7,child:VillageAliveOverlay(quality:_life)),
-          ]),
-        );
-      }
-      final cottage=_buildingStage(buildings,'cottage'),windmill=_buildingStage(buildings,'windmill');
-      return LayoutBuilder(builder:(context,c)=>Container(height:height,width:double.infinity,
-        clipBehavior:Clip.antiAlias,
-        decoration: const BoxDecoration(color: PQColors.background),
-        child:LayoutBuilder(builder:(context,scene){
-          const sourceWidth = 941.0;
-          const sourceHeight = 1672.0;
-          const cropFraction = .55;
-          final cropHeight = sourceHeight * cropFraction;
-          final factor = math.max(scene.maxWidth / sourceWidth, scene.maxHeight / cropHeight);
-          final w = sourceWidth * factor;
-          final h = cropHeight * factor;
-          final left = (scene.maxWidth - w) / 2;
-          final top = (scene.maxHeight - h) * .34;
-          return Stack(children:[
-            Positioned(left: left, top: top, width: w, height: h,
-              child: ClipRect(child: Stack(children: [
-                Positioned(left: 0, bottom: 0, width: w, height: sourceHeight * factor,
-                  child: Image.asset('assets/design/art/backgrounds/village_clean.png', fit: BoxFit.fill,
-                    cacheWidth: (w * MediaQuery.devicePixelRatioOf(context)).ceil())),
-                Positioned(left: 0, bottom: 0, width: w, height: sourceHeight * factor,
-                  child: WaterfallMotion(enabled: !s.reduceMotion &&
-                    !MediaQuery.disableAnimationsOf(context))),
-              ]))),
-            if (buildings.isNotEmpty) _buildingSprite(id:'cottage',stage:cottage,x:left+.72*w,y:top+.55*h,
-              size:.46*w,onTap:()=>_navigate(32,{'building':'cottage'})),
-            if (buildings.isNotEmpty) _buildingSprite(id:'windmill',stage:windmill,x:left+.20*w,y:top+.43*h,
-              size:.33*w,onTap:()=>_navigate(32,{'building':'windmill'})),
-            Positioned.fill(child:VillageAliveOverlay(quality:_life,
-              showBirds:false,showWater:false)),
-            const Positioned.fill(child: IgnorePointer(child: DecoratedBox(
-              decoration: BoxDecoration(gradient: LinearGradient(
-                begin: Alignment.topCenter, end: Alignment.bottomCenter,
-                colors: [PQColors.background, Colors.transparent,
-                  Colors.transparent, PQColors.background],
-                stops: [0, .08, .85, 1],
-              )),
-            ))),
-          ]);
-        }),
-      ));
-    },
-  );
-  int _buildingStage(List<dynamic> buildings,String id){
-    for(final raw in buildings){final building=obj(raw);if(building['id']==id)return number(building['stage']).clamp(0,4).toInt();}
-    return 0;
-  }
-  Widget _buildingSprite({required String id,required int stage,required double x,
-    required double y,required double size,required VoidCallback onTap})=>Positioned(
-      left:x-size/2,top:y-size*.9,width:size,height:size,
-      child:Semantics(button:true,label:s.tr(id=='cottage'?'المنزل':'المطحنة',id=='cottage'?'Cottage':'Windmill'),
-        child:GestureDetector(behavior:HitTestBehavior.opaque,onTap:onTap,child:Image.asset(
-          'assets/design/art/buildings/stages/${id}_stage_$stage.png',fit:BoxFit.contain,
-          errorBuilder:(context,error,stack)=>Image.asset(
-            'assets/design/art/buildings/stages/${id}_stage_0.png',fit:BoxFit.contain)))));
   Set<Object?> _completedLevelsFor(Map<String, dynamic>? data) =>
       arr(obj(data)['pictures']).map((entry) => obj(entry)['level_id']).toSet();
 
-  Widget _villageProgress(double scale,String id,WorldProgress progress){
-    return Container(
-      height:100*scale,
-      padding:EdgeInsets.symmetric(horizontal:13*scale,vertical:6*scale),
-      decoration:BoxDecoration(
-        gradient:const LinearGradient(colors:[
-          Color(0xFF7044CF),Color(0xFF30196E),Color(0xFF4C267C)]),
-        borderRadius:BorderRadius.circular(18),
-        border:Border.all(color:const Color(0xFFAE86F1),width:1.5)),
-      child:Row(children:[
-        Expanded(child:Column(
-          mainAxisAlignment:MainAxisAlignment.center,
-          crossAxisAlignment:CrossAxisAlignment.stretch,children:[
-            Text(_homeWorldTitle(id),key:const ValueKey('home-current-world-title'),
-              maxLines:1,overflow:TextOverflow.ellipsis,
-              style:TextStyle(fontSize:23*scale,fontWeight:FontWeight.w700)),
-            SizedBox(height:5*scale),
-            Row(children:[
-              Expanded(child:ClipRRect(
-                borderRadius:BorderRadius.circular(8),
-                child:LinearProgressIndicator(
-                  value:progress.confirmed&&progress.total>0
-                    ?progress.completed/progress.total:0,
-                  minHeight:9*scale,backgroundColor:PQColors.background,
-                  valueColor:const AlwaysStoppedAnimation<Color>(PQColors.gold)))),
-              SizedBox(width:8*scale),
-              Text(progress.confirmed?'${progress.percent}%':'—',
-                key:const ValueKey('home-world-progress-percent'),
-                textDirection:TextDirection.ltr,
-                style:TextStyle(fontSize:16*scale,fontWeight:FontWeight.w700)),
-            ]),
-            SizedBox(height:3*scale),
-            Text(progress.confirmed
-              ?s.tr('${progress.completed} من ${progress.total} مرحلة',
-                '${progress.completed} of ${progress.total} stages')
-              :s.tr('بانتظار مزامنة التقدم','Awaiting progress sync'),
-              maxLines:1,overflow:TextOverflow.ellipsis,
-              style:TextStyle(color:PQColors.white,fontSize:11*scale)),
-          ])),
-        if(s.villagesForWorld(id).length>1)IconButton(
-          key:const ValueKey('choose-village-outside-picture'),
-          tooltip:s.tr('اختيار القرية','Choose village'),
-          onPressed:_chooseVillageOutsidePicture,
-          icon:const Icon(Icons.holiday_village_outlined,color:Colors.white)),
-        Column(mainAxisAlignment:MainAxisAlignment.center,children:[
-          RewardShine(enabled:!s.reduceMotion && !MediaQuery.disableAnimationsOf(context),
-            child:Image.asset('assets/design/art/rewards/treasure_chest.png',
-              width:52*scale,height:52*scale,fit:BoxFit.contain,
-              excludeFromSemantics:true)),
-          Text(s.tr('الجائزة التالية','Next prize'),maxLines:1,
-            style:TextStyle(color:PQColors.gold,fontSize:10*scale,
-              fontWeight:FontWeight.w800)),
-        ]),
-      ]),
-    );
-  }
   Widget _worldsHeader({String? title}) => Padding(
     padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
     child: SizedBox(height: 48, child: Stack(children: [
@@ -1606,6 +1593,9 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
       key:const PageStorageKey('worlds-categories-grid'),
       padding:const EdgeInsets.fromLTRB(12,10,12,24),
       child:Column(children:[
+        // Noor new-world tip (docs/28), hard-capped once a day.
+        NoorTipTrigger(session:s,
+          context:onboarding.NoorTipContext.newWorld,when:true),
         for(var offset=0;offset<categories.length;offset+=2)
           Padding(padding:const EdgeInsets.only(bottom:12),child:Row(
             crossAxisAlignment:CrossAxisAlignment.start,children:[
@@ -2166,6 +2156,10 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
       },
       onCompleted: (response) {
         if (!mounted) return;
+        // Server-verified result only (never the local completion).
+        if(response['state']=='completed')
+          unawaited(mega_haptics.HapticsService.instance
+            .winStars(number(response['rating']).clamp(0,3).toInt()));
         unawaited(s.refreshPlayer().catchError((Object _) {}));
         if(challengeId==null&&!daily&&!practice && response['state']=='completed'){
           unawaited(MetaAppEvents.levelCompleted(
@@ -2391,7 +2385,8 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
   final Map<String,Future<Map<String,dynamic>>> _queries={};
   // Never present missing server-owned reward data as an empty success.
   Widget _unavailableRewardData(String path,{bool needsAccount=false}) =>
-    Center(child:Padding(padding:const EdgeInsets.all(24),child:Column(
+    Center(child:SingleChildScrollView(padding:const EdgeInsets.all(24),
+      child:Column(
       mainAxisSize:MainAxisSize.min,children:[
       Icon(needsAccount?Icons.account_circle_outlined:Icons.wifi_off_rounded,
         color:PQColors.gold,size:48),
@@ -2424,6 +2419,14 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
     Expanded(child:content),
   ]);
 
+  /// Designed-state catalog screen for a _data path (docs/30).
+  polish.PqMainScreen _polishScreenFor(String path)=>switch(path){
+    'shop'=>polish.PqMainScreen.shop,
+    'missions'||'rewards/daily'=>polish.PqMainScreen.events,
+    'collections'||'village'=>polish.PqMainScreen.journey,
+    'leaderboard/weekly'=>polish.PqMainScreen.social,
+    _=>polish.PqMainScreen.profile,
+  };
   Widget _data(String path,Widget Function(Map<String,dynamic>) builder){
     const safeOffline={'missions','collections','village','shop','rewards/daily','leaderboard/weekly'};
     if(!s.authenticated||s.reauthenticationRequired){
@@ -2442,17 +2445,25 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
         if(snapshot.connectionState!=ConnectionState.done){
           if(snapshot.hasData&&!s.isStale(path))return builder(snapshot.data!);
           if(hasStored)return _cachedRewardView(path,builder(stored));
-          return Center(child:PQInlineStatus(
-            state:PQInlineState.loading,message:s.tr('جاري التحميل','Loading')));
+          // Designed loading skeleton (docs/30), not a raw spinner.
+          return polish.PqScreenStateView(
+            screen:_polishScreenFor(path),
+            state:polish.PqScreenState.loading,
+            arabic:s.arabic,reducedMotion:s.reduceMotion);
         }
         if(snapshot.hasError){
           if(snapshot.error is ApiException &&
               (snapshot.error as ApiException).status==0){
             return _unavailableRewardData(path);
           }
-          return Center(child:PQInlineStatus(
-            state:s.offline?PQInlineState.offline:PQInlineState.error,
-            message:_errorText(snapshot.error!),onRetry:()=>_reload(path)));
+          // Designed error/offline state (docs/30) with retry; the
+          // catalog copy replaces the raw transport error text here.
+          return polish.PqScreenStateView(
+            screen:_polishScreenFor(path),
+            state:s.offline
+              ?polish.PqScreenState.offline:polish.PqScreenState.error,
+            arabic:s.arabic,reducedMotion:s.reduceMotion,
+            onAction:()=>_reload(path));
         }
         final data=snapshot.data??{};
         if(s.isStale(path))return _cachedRewardView(path,builder(data));
@@ -2903,6 +2914,7 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
       case 'shuffle_pack': return s.tr('حزمة خلط القطع','Shuffle pack');
       case 'full_image': return s.tr('عرض الصورة الكاملة','Full image preview');
       case 'starter_pack': return s.tr('حزمة البداية','Starter pack');
+      case 'remove_ads': return s.tr('إزالة الإعلانات','Remove ads');
       default: return id.replaceAll('_',' ');
     }
   }
@@ -2929,9 +2941,24 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
     });
   }
   Widget _shop()=>_data('shop',(data){
-    final offers=arr(data['offers']).map(obj).toList();
+    final monetization=obj(data['monetization']);
+    if(monetization.isNotEmpty)
+      PuzzleAdPolicy.instance.applyMonetizationState(monetization);
+    // Starter/remove-ads live in the monetization section with their
+    // timing/clarity copy; the generic grid keeps the simple packs.
+    final offers=arr(data['offers']).map(obj)
+      .where((o)=>o['id']!='starter_pack'&&o['id']!='remove_ads').toList();
+    Future<void> act(String endpoint,[Map<String,dynamic> body=const {}])=>
+      _perform(()async{await s.mutate(endpoint,body);_reload('shop');});
     return _scroll(_stack([
       PQCard(child:Text('${s.tr('رصيدك','Balance')} 🪙 ${s.coins}  •  💡 ${s.hints}')),
+      mega_shop.MonetizationSection(
+        state:mega_shop.MonetizationState.fromJson(monetization),
+        onBreakPiggy:()=>unawaited(act('monetization/piggy/break')),
+        onBuyStarter:()=>unawaited(act('shop/purchases',{'offer_id':'starter_pack'})),
+        onDeclineStarter:()=>unawaited(act('monetization/starter/decline')),
+        onBuyRemoveAds:()=>unawaited(act('shop/purchases',{'offer_id':'remove_ads'})),
+        onClaimComeback:()=>unawaited(act('monetization/comeback/claim'))),
       if(offers.isNotEmpty)GridView.builder(
         key:const ValueKey('shop-two-column-grid'),
         shrinkWrap:true,primary:false,
@@ -2969,7 +2996,11 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
       actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:Text(s.tr('إلغاء','Cancel'))),
         FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:Text(s.tr('شراء','Buy')))],
     ));
-    if(yes==true)await _perform(()async{await s.mutate('shop/purchases',{'offer_id':offer['id']});_reload('shop');});
+    if(yes==true)await _perform(()async{
+      try{await s.mutate('shop/purchases',{'offer_id':offer['id']});}
+      catch(e){unawaited(mega_haptics.HapticsService.instance.purchaseFailure());rethrow;}
+      unawaited(mega_haptics.HapticsService.instance.purchaseSuccess());
+      _reload('shop');});
   }
   Widget _profileSettings()=>_scroll(_stack([
     PQCard(child:ListTile(leading:const Icon(Icons.account_circle,size:44,color:PQColors.gold),
@@ -2978,6 +3009,12 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
     // Keep the illustrated language control visible before the long settings menu.
     PQCard(child:PQLanguageSwitcher(arabic:s.arabic,onChanged:s.setLanguage)),
     _menuItem(Icons.person,26,s.tr('حسابي','My Account')),
+    _menuItem(Icons.badge_rounded,46,s.tr('ملفي الجديد','My New Profile')),
+    _menuItem(Icons.map_rounded,45,s.tr('خريطة الرحلة','Journey Map')),
+    _menuItem(Icons.storefront_rounded,47,s.tr('المتجر الجديد','New Shop')),
+    _menuItem(Icons.groups_rounded,48,s.tr('المجتمع','Community')),
+    _menuItem(Icons.event_rounded,49,s.tr('الفعاليات','Events')),
+    _menuItem(Icons.tune_rounded,50,s.tr('الإعدادات الجديدة','New Settings')),
     _menuItem(Icons.emoji_events,34,s.tr('الإنجازات','Achievements')),
     _menuItem(Icons.leaderboard,10,s.tr('الترتيب','Leaderboard')),
     _menuItem(Icons.mail,35,s.tr('الرسائل','Inbox')),
@@ -3011,6 +3048,8 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
     PQCard(child:SwitchListTile(value:s.hapticsEnabled,
       title:Text(s.tr('الاهتزاز عند التفاعل','Haptic feedback')),
       onChanged:s.setHapticsEnabled)),
+    // MEGA haptics intensity slider with live preview (docs/18).
+    PQCard(child:mega_haptics.HapticsSettingsTile(arabic:s.arabic,showToggle:false)),
     PQCard(child:SwitchListTile(value:s.lifeEffectsEnabled,
       title:Text(s.tr('روح وحيوية القرية والعوالم','Village & world life effects')),
       subtitle:Text(s.tr('بارالاكس وميل البطاقات ودخان وطيور وشخصيات صغيرة',
@@ -3280,7 +3319,7 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
     _homeScenePages.dispose();
     _homeCollectionPages.dispose();
     _collectionWorldPages.dispose();
-    _shopArtStore.dispose();super.dispose();
+    _shopArtStore.dispose();_megaSettingsController?.dispose();super.dispose();
   }
   Widget _field(String title,TextEditingController controller,{bool secret=false,int lines=1,
     TextInputType? keyboard}) => Padding(padding:const EdgeInsets.symmetric(vertical:7),child:TextField(

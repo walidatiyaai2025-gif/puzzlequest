@@ -233,6 +233,32 @@ class _FriendsArenaScreenState extends State<FriendsArenaScreen> {
     if(!_current(epoch,bearer)||confirmed!=true)return;
     await _act(()=>s.api.post('social/challenges',{'friend_user_id':number(friend['player_id']),'mode':'general'}));
   }
+  Future<void> _report(Map<String,dynamic> f)async{
+    final id=number(f['player_id']);
+    String reason='harassment'; bool alsoBlock=true;
+    final ok=await showDialog<bool>(context:context,builder:(ctx)=>StatefulBuilder(
+      builder:(ctx,setLocal)=>AlertDialog(
+        title:Text(s.tr('إبلاغ عن لاعب','Report player')),
+        content:Column(mainAxisSize:MainAxisSize.min,children:[
+          for(final r in const [('harassment','مضايقة','Harassment'),('hate','كراهية','Hate'),
+              ('sexual','محتوى جنسي','Sexual content'),('spam','إزعاج','Spam'),
+              ('cheating','غش','Cheating'),('impersonation','انتحال','Impersonation'),
+              ('other','أخرى','Other')])
+            RadioListTile<String>(value:r.$1,groupValue:reason,dense:true,
+              title:Text(s.tr(r.$2,r.$3)),
+              onChanged:(v)=>setLocal(()=>reason=v??reason)),
+          CheckboxListTile(value:alsoBlock,dense:true,
+            title:Text(s.tr('حظر هذا اللاعب أيضًا','Also block this player')),
+            onChanged:(v)=>setLocal(()=>alsoBlock=v??true)),
+        ]),
+        actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),
+            child:Text(s.tr('إلغاء','Cancel'))),
+          FilledButton(onPressed:()=>Navigator.pop(ctx,true),
+            child:Text(s.tr('إرسال البلاغ','Send report')))])));
+    if(ok!=true||!mounted)return;
+    await _act(()=>s.api.post('social/users/$id/report',
+      {'reason':reason,'context':'friend','block':alsoBlock}));
+  }
   Widget _friend(Map<String,dynamic> f)=>Card(
     color:const Color(0xFF23123F),margin:const EdgeInsets.symmetric(vertical:4),
     child:ListTile(
@@ -250,12 +276,14 @@ class _FriendsArenaScreenState extends State<FriendsArenaScreen> {
             unawaited(_chooseGeneral(f));
           }else if(action=='remove')_act(()=>s.api.post('social/friends/$id/remove'));
           else if(action=='block')_act(()=>s.api.post('social/friends/$id/block'));
+          else if(action=='report')unawaited(_report(f));
         },
         itemBuilder:(_)=>[
           PopupMenuItem(value:'live',child:Text(s.tr('⚔️ تحدي مباشر','⚔️ Live challenge'))),
           PopupMenuItem(value:'general',child:Text(s.tr('تحدي عام','General challenge'))),
           PopupMenuItem(value:'remove',child:Text(s.tr('إلغاء الصداقة','Remove friend'))),
           PopupMenuItem(value:'block',child:Text(s.tr('حظر','Block'))),
+          PopupMenuItem(value:'report',child:Text(s.tr('🚩 إبلاغ','🚩 Report'))),
         ]),
     ));
   Widget _request(Map<String,dynamic> req) {

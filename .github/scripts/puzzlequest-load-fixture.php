@@ -13,7 +13,10 @@ $app->make(\Illuminate\Contracts\Console\Kernel::class)->bootstrap();
  set_exception_handler(static function(\Throwable $error): void {
      if(PHP_SAPI==='cli-server'){http_response_code(500);echo '{"error":"isolated_fixture_failed"}';return;}
      fwrite(STDERR,'Isolated probe failed: '.get_class($error).' at line '.$error->getLine().PHP_EOL);
-     if($error instanceof \RuntimeException&&!$error instanceof \Illuminate\Database\QueryException)
+     if($error instanceof \Illuminate\Database\QueryException)
+         fwrite(STDERR,'SQLSTATE '.($error->errorInfo[0]??'?').' code '.($error->errorInfo[1]??'?').': '
+             .substr((string)($error->errorInfo[2]??$error->getPrevious()?->getMessage()??''),0,240).PHP_EOL);
+     elseif($error instanceof \RuntimeException)
          fwrite(STDERR,substr($error->getMessage(),0,240).PHP_EOL);
      exit(1);
  });

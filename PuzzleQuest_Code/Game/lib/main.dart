@@ -14,17 +14,30 @@ import 'widgets/pq_widgets.dart';
 import 'widgets/app_footer_banner.dart';
 import 'widgets/persistent_banner_layout.dart';
 import 'core/ad_policy.dart';
+import 'core/banner_placement.dart';
 import 'core/ads_service.dart';
 import 'core/audio_service.dart';
 import 'core/orientation.dart';
 import 'core/guide_policy.dart';
 import 'widgets/guide_overlay.dart';
+import 'features/haptics/haptics.dart' as mega_haptics;
+import 'features/onboarding/onboarding.dart' as onboarding;
+import 'features/polish/polish_perf.dart';
+import 'features/settings/settings_state.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   // Apply portrait orientation before rendering the first frame.
   await lockPuzzleQuestPortrait();
   final session=PuzzleSession();
+  // MEGA haptics: load persisted toggle/intensity/reduce-motion early so
+  // the first wrong placement already has its failure pattern.
+  unawaited(mega_haptics.HapticsService.instance.loadSettings());
+  // Polish wave: bound the image cache by the saved graphics tier
+  // (was Flutter defaults on every device) and watch frame times;
+  // sustained jank only logs a downgrade suggestion, never overrides
+  // the player's setting.
+  unawaited(_applyPolishPerformance());
   runApp(PuzzleQuestApp(session:session));
   await session.initialize();
   session.startRecoveryMonitor();
@@ -39,6 +52,7 @@ class PuzzleQuestApp extends StatefulWidget {
 }
 
 class _PuzzleQuestAppState extends State<PuzzleQuestApp> with WidgetsBindingObserver {
+  final _bannerKey = GlobalKey<AppFooterBannerState>();
   bool _appUpdateStarted=false,_updateChecking=false,_updatePolicyFailed=false;
   bool _updateRequired=false,_showingChallengeRequest=false;
   String _appStoreUrl='';
@@ -410,16 +424,60 @@ class _PuzzleQuestAppState extends State<PuzzleQuestApp> with WidgetsBindingObse
           if(mounted)unawaited(_checkAppUpdate());
         });
       }
-      // Guide welcome: once ever (policy-capped), on first arrival home.
-      // Checked only when home is actually reachable, so a player who
-      // signs in later in this session still gets the welcome then.
+      // First-run interactive onboarding (drag/snap/hint/wheel/missions,
+      // skippable + resumable) on first arrival home; Noor teaches it.
+      // Players who already finished/skipped it get the quiet wave-3
+      // guide welcome instead (once ever, policy-capped). Checked only
+      // when home is actually reachable, so a player who signs in later
+      // in this session still gets it then. Replay: Settings / tap Noor.
       if(session.ready && _startupComplete && !_guideWelcomeChecked &&
           (session.authenticated || session.offlineGuest)){
         _guideWelcomeChecked=true;
         WidgetsBinding.instance.addPostFrameCallback((_) {
-          if(mounted)unawaited(GuideTips.instance.maybeShow(
-            context:GuideContext.welcome,
-            guideEnabled:session.guideEnabled));
+          if(!mounted)return;
+          final navContext=_navigator.currentContext;
+          if(navContext==null)return;
+          unawaited(() async {
+            final shown=await onboarding.openOnboarding(navContext,
+              arabic:session.arabic,reduceMotion:session.reduceMotion,
+              lowEndMode:session.lowEndMode);
+            if(!mounted)return;
+            // Noor tips (docs/28), all hard-capped by noorTipMayShow:
+            // paused mid-tutorial -> resume offer; returning after
+            // 3+ days -> welcome back. Otherwise the quiet wave-3
+            // welcome. Last-seen is local presentation state only.
+            final prefs=await SharedPreferences.getInstance();
+            final lastSeenMs=prefs.getInt('puzzlequest.noor.last_seen_ms');
+            await prefs.setInt('puzzlequest.noor.last_seen_ms',
+              DateTime.now().millisecondsSinceEpoch);
+            if(shown){
+              final progress=await const onboarding
+                .SharedPrefsOnboardingStore().loadProgress();
+              if(progress.isResumable&&mounted){
+                await GuideTips.instance.maybeShowNoorTip(
+                  context:onboarding.NoorTipContext.tutorialResume,
+                  guideEnabled:session.guideEnabled,
+                  onAction:(){
+                    final ctx=_navigator.currentContext;
+                    if(ctx!=null)unawaited(onboarding.openOnboarding(ctx,
+                      arabic:session.arabic,
+                      reduceMotion:session.reduceMotion,
+                      lowEndMode:session.lowEndMode));
+                  });
+              }
+            }else if(onboarding.noorIsReturning(
+                lastSeenAt:lastSeenMs==null?null
+                  :DateTime.fromMillisecondsSinceEpoch(lastSeenMs),
+                now:DateTime.now())){
+              await GuideTips.instance.maybeShowNoorTip(
+                context:onboarding.NoorTipContext.welcomeBack,
+                guideEnabled:session.guideEnabled);
+            }else{
+              await GuideTips.instance.maybeShow(
+                context:GuideContext.welcome,
+                guideEnabled:session.guideEnabled);
+            }
+          }());
         });
       }
       if(session.ready && _startupComplete && PushService.enabledInBuild && !_firstLaunchChecked){
@@ -433,9 +491,24 @@ class _PuzzleQuestAppState extends State<PuzzleQuestApp> with WidgetsBindingObse
           if(mounted)_openFriendInvite();
         });
       }
-      final showFooterBanner = session.ready && session.authenticated &&
-          session.activeGameplayChallenge==null && !session.offline && PuzzleAdPolicy.instance.bannerEnabled &&
+      final placement = session.ready
+          ? resolveBannerPlacement(
+              screenId: session.currentScreenId,
+              practiceMode: session.practiceMode,
+              removeAdsOwned: PuzzleAdPolicy.instance.removeAdsOwned,
+              bannerEnabled: PuzzleAdPolicy.instance.bannerEnabled,
+              authenticated: session.authenticated,
+              offline: session.offline,
+              liveChallenge: session.activeGameplayChallenge != null,
+            )
+          : null;
+      final showBanner = placement != null && placement.visible &&
           PuzzleAdPolicy.instance.unit('banner') != null;
+      // One persistent banner instance, repositioned header/footer by
+      // policy; the GlobalKey preserves its loaded ad across the move.
+      final banner = showBanner
+          ? AppFooterBanner(key: _bannerKey, session: session)
+          : null;
       return MaterialApp(
     navigatorKey:_navigator,
     title:'PuzzleQuest',debugShowCheckedModeBanner:false,
@@ -454,7 +527,8 @@ class _PuzzleQuestAppState extends State<PuzzleQuestApp> with WidgetsBindingObse
       child:Stack(children:[
         PersistentBannerLayout(
           body:PQBackdrop(child:child??const SizedBox()),
-          footer:showFooterBanner ? AppFooterBanner(session:session) : null,
+          header: placement?.position == BannerPosition.header ? banner : null,
+          footer: placement?.position == BannerPosition.footer ? banner : null,
         ),
         // Guide bubble above routes, below the mandatory-update overlay.
         GuideOverlay(session:session),
@@ -472,4 +546,23 @@ class _PuzzleQuestAppState extends State<PuzzleQuestApp> with WidgetsBindingObse
   );
     },
   );
+}
+
+Future<void> _applyPolishPerformance() async {
+  try {
+    final prefs = await SharedPreferences.getInstance();
+    final quality = PqGraphicsQuality.fromStorage(
+      prefs.getString('puzzlequest.graphics_quality'),
+      legacyLowEndMode: prefs.getBool('puzzlequest.low_end_mode') ?? false,
+    );
+    pqApplyImageCache(quality);
+    PqLiveFrameGuard(
+      quality: quality,
+      onSuggestDowngrade: (suggested) =>
+          debugPrint('PuzzleQuest polish: sustained jank, '
+              'suggest graphics quality ${suggested.storageValue}'),
+    ).start();
+  } catch (_) {
+    // Performance polish must never block startup.
+  }
 }

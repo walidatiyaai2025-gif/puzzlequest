@@ -19,6 +19,7 @@ import 'world_downloads.dart';
 import 'studio_artwork.dart';
 import 'foreground_scheduler.dart';
 import 'gameplay_analytics.dart';
+import '../features/haptics/haptics.dart' as mega_haptics;
 
 class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
   PuzzleSession({ApiClient? client}) : api = client ?? ApiClient();
@@ -181,6 +182,10 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
   int _mountedGameplayScreens=0;
   Object? _gameplayOwner;
   String? activeGameplayChallenge;
+  /// Current ScreenPage id, for the single-banner placement policy.
+  int currentScreenId=1;
+  void noteScreen(int id){if(id==currentScreenId)return;currentScreenId=id;
+    WidgetsBinding.instance.addPostFrameCallback((_){if(!_disposed)notifyListeners();});}
   Future<bool> Function()? _prepareGameplayExit;
   bool get gameplayMounted=>_mountedGameplayScreens>0;
   bool get foreground=>_foreground;
@@ -464,6 +469,8 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
       sfxVolume=pqClampVolume(prefs.getDouble('puzzlequest.sfx_volume')??0.9);
       _applyAudioSettings();
       hapticsEnabled=prefs.getBool('puzzlequest.haptics_enabled')??true;
+      mega_haptics.HapticsService.instance.applySessionSettings(
+        enabled:hapticsEnabled,reducedMotion:reduceMotion);
       lifeEffectsEnabled=prefs.getBool('puzzlequest.life_effects_enabled')??true;
       lowEndMode=prefs.getBool('puzzlequest.low_end_mode')??false;
       guideEnabled=prefs.getBool('puzzlequest.guide_enabled')??true;
@@ -555,6 +562,8 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
   /// or server-authoritative economy and are intentionally account-independent.
   Future<void> setReduceMotion(bool value) async {
     reduceMotion=value; notifyListeners();
+    mega_haptics.HapticsService.instance.applySessionSettings(
+      enabled:hapticsEnabled,reducedMotion:reduceMotion);
     await (await SharedPreferences.getInstance()).setBool('puzzlequest.reduce_motion',value);
   }
   Future<void> setSoundEnabled(bool value) async {
@@ -579,6 +588,8 @@ class PuzzleSession extends ChangeNotifier with WidgetsBindingObserver {
   }
   Future<void> setHapticsEnabled(bool value) async {
     hapticsEnabled=value; notifyListeners();
+    mega_haptics.HapticsService.instance.applySessionSettings(
+      enabled:hapticsEnabled,reducedMotion:reduceMotion);
     await (await SharedPreferences.getInstance()).setBool('puzzlequest.haptics_enabled',value);
   }
   Future<void> setLifeEffectsEnabled(bool value) async {

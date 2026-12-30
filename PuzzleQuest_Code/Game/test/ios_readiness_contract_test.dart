@@ -48,8 +48,16 @@ void main() {
     expect(entitlements, contains('aps-environment'));
     expect(entitlements, contains(r'$(APS_ENVIRONMENT)'));
     final privacy = read('ios/Runner/PrivacyInfo.xcprivacy');
-    expect(privacy, contains('NSPrivacyTracking'));
+    // ITMS-91064: app-level tracking=true with empty domains is invalid.
+    // App code contacts no tracking domain; AdMob declares tracking in
+    // its own SDK manifest + DeviceID type below.
+    expect(privacy, contains('<key>NSPrivacyTracking</key>\n\t<false/>'));
+    // Main (93be3d0) omits NSPrivacyTrackingDomains entirely with
+    // tracking=false; do not re-add the empty array.
+    expect(privacy, isNot(contains('NSPrivacyTrackingDomains')));
     expect(privacy, contains('NSPrivacyCollectedDataTypeDeviceID'));
+    expect(privacy,
+        contains('NSPrivacyCollectedDataTypePurposeThirdPartyAdvertising'));
     expect(privacy, contains('CA92.1'));
     final podfile = read('ios/Podfile');
     expect(podfile, contains("platform :ios, '15.0'"));

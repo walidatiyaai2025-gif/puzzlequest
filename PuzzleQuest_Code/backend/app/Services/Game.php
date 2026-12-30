@@ -20,6 +20,41 @@ final class Game {
             config('puzzlequest.repeat_completion_coins',50));
         return is_int($value)&&$value>=0&&$value<=100000?$value:50;
     }
+    /** Repeat awards already credited today (UTC), from the ledger. */
+    public function repeatAwardsToday(int $uid): int {
+        return DB::table('ledger')->where('user_id',$uid)
+            ->where('reference','like','repeat:%')
+            ->where('created_at','>=',now('UTC')->startOfDay())
+            ->where('created_at','<',now('UTC')->addDay()->startOfDay())
+            ->count();
+    }
+    private function repeatKnob(string $key,int $default,int $max): int {
+        $value=config('puzzlequest.'.$key,$default);
+        return is_int($value)&&$value>=0&&$value<=$max?$value:$default;
+    }
+    /** Whether a completion award may be doubled via rewarded SSV.
+     * First completions always may; repeat awards only for the first
+     * `repeat_double_awards_per_day` repeats of their UTC day, using
+     * the index stamped into the ledger metadata at award time (legacy
+     * rows without an index are ranked by ledger id within their day). */
+    public static function doubleRewardEligible(int $uid,array $award): bool {
+        if(($award['kind']??null)!=='repeat')return true;
+        $limit=config('puzzlequest.repeat_double_awards_per_day',2);
+        $limit=is_int($limit)&&$limit>=0&&$limit<=100?$limit:2;
+        $index=$award['repeat_index_today']??null;
+        if(!is_int($index)){
+            $row=DB::table('ledger')->where('user_id',$uid)
+                ->where('reference',$award['reference']??'')->first();
+            if(!$row)return false;
+            $day=CarbonImmutable::parse($row->created_at,'UTC')->startOfDay();
+            $index=DB::table('ledger')->where('user_id',$uid)
+                ->where('reference','like','repeat:%')
+                ->where('created_at','>=',$day)
+                ->where('created_at','<',$day->addDay())
+                ->where('id','<=',$row->id)->count();
+        }
+        return $index>=1&&$index<=$limit;
+    }
     public function firstCompletionCoins(): int {
         $value=config('puzzlequest.first_completion_coins',500);
         return is_int($value)&&$value>=0&&$value<=100000?$value:500;
@@ -40,8 +75,10 @@ final class Game {
             ->where('reference','repeat:'.$attemptId)->first();
         if($repeat&&(Json::read($repeat->metadata)['attempt_id']??null)===$attemptId){
             $coins=(int)(Json::read($repeat->delta)['coins']??0);
+            $index=Json::read($repeat->metadata)['repeat_index_today']??null;
             return $coins>0?['coins'=>$coins,'kind'=>'repeat',
-                'reference'=>'repeat:'.$attemptId]:null;
+                'reference'=>'repeat:'.$attemptId,
+                'repeat_index_today'=>is_int($index)?$index:null]:null;
         }
         return null;
     }
@@ -52,16 +89,23 @@ final class Game {
         $firstExists=DB::table('ledger')->where('user_id',$uid)
             ->where('reference','first:'.$levelId)->exists();
         if($firstExists){
-            $coins=$this->repeatCompletionCoins();
-            if($coins>0)$this->wallet->change($uid,'repeat:'.$attemptId,
+            $base=$this->repeatCompletionCoins();
+            $index=$this->repeatAwardsToday($uid)+1;
+            $full=$this->repeatKnob('repeat_full_awards_per_day',5,1000);
+            $decayed=$index>$full;
+            $coins=$decayed?min($base,$this->repeatKnob('repeat_decayed_coins',10,100000)):$base;
+            if($coins>0){$this->wallet->change($uid,'repeat:'.$attemptId,
                 ['coins'=>$coins],
                 ['attempt_id'=>$attemptId,'level_id'=>$levelId,
-                 'reward'=>'repeat_completion']);
+                 'reward'=>'repeat_completion','base_coins'=>$base,
+                 'repeat_index_today'=>$index,'decayed'=>$decayed]);
+                app(Monetization::class)->accruePiggy($uid,'repeat:'.$attemptId,$coins);}
             return;
         }
         $coins=$this->firstCompletionCoins();
-        if($coins>0)$this->wallet->change($uid,'first:'.$levelId,
+        if($coins>0){$this->wallet->change($uid,'first:'.$levelId,
             ['coins'=>$coins],['attempt_id'=>$attemptId]);
+            app(Monetization::class)->accruePiggy($uid,'first:'.$levelId,$coins);}
     }
     public function effectiveLimitMs(object $a,array $snapshot): int {
         // Daily-challenge attempts are pure timed runs: a granted
@@ -94,6 +138,7 @@ final class Game {
         $this->recordProgress($uid,$a->level_id,1,$elapsed);
         $this->awardCompletionCoins($uid,$id,$a->level_id);
         $this->awardBadges($uid);
+        app(Variety::class)->onCompleted($uid,$id,1,false);
     }
     public function unlocked(int $uid,object $level): bool {
         $world=DB::table('worlds')->where('id',$level->world_id)->first();
@@ -274,11 +319,15 @@ final class Game {
             $doubleClaimed=(int)($granted['double_reward']??0)>0
                 ||DB::table('ledger')->where('user_id',$uid)
                     ->where('reference','double:'.$id)->exists();
-            if($coins>0&&!$bonusClaimed&&!$doubleClaimed&&!$a->offline&&!$arenaRun)
+            if($coins>0&&!$bonusClaimed&&!$doubleClaimed&&!$a->offline&&!$arenaRun
+                &&$award&&self::doubleRewardEligible($uid,$award))
                 $doubleCoins=$coins;
         }
         return ['id'=>$a->id,'level_id'=>$a->level_id,'revision_id'=>$a->revision_id,'state'=>($a->state==='playing'&&$elapsed>=$limitMs)?'timed_out':$a->state,'offline'=>(bool)$a->offline,'placed_piece_ids'=>Json::read($a->placed),'elapsed_ms'=>$elapsed,'remaining_ms'=>max(0,$limitMs-$elapsed),'time_limit_ms'=>$limitMs,'extra_time_ads'=>$extensionAds,'skip_ads_verified'=>$skipAds,'skip_ads_required'=>self::skipAdTarget((int)$v['piece_count']),'shuffle_ads_verified'=>$shuffleAds,'shuffle_free_available'=>(int)$a->shuffles_used===0,'shuffle_ads_available'=>(int)$a->shuffles_used===0?0:max(0,$shuffleAds-(int)$a->shuffles_used+1),'hints_used'=>$a->hints_used,'shuffles_used'=>$a->shuffles_used,'full_image_uses'=>$a->full_images_used,'rating'=>$a->rating,'score'=>$a->score,'coins_awarded'=>$coins,'bonus_coins_claimed'=>$bonusClaimed,'double_reward_claimed'=>$doubleClaimed,'double_reward_coins'=>$doubleCoins,'rank_verified'=>(bool)$a->rank_verified,'ticket_expires_at'=>$a->ticket_expires_at,'wallet'=>$this->wallet->balance($uid),
             'daily_challenge_date'=>$dailyEntry?substr((string)$dailyEntry->date_utc,0,10):null,
+            // Gameplay variety (docs/29): golden/mystery/adaptive state,
+            // null pre-migration or when disabled. Read-only here.
+            'variety'=>app(Variety::class)->attemptState($uid,$a,$v,$elapsed),
             'challenge_id'=>$arenaRun?->challenge_id,'challenge_mode'=>$arenaRun
                 ?DB::table('friend_challenges')->where('id',$arenaRun->challenge_id)->value('mode'):null];
     }
@@ -387,6 +436,8 @@ final class Game {
         $this->recordProgress($uid,$a->level_id,$rating,$elapsed);
         $this->awardCompletionCoins($uid,$id,$a->level_id);
         $this->awardBadges($uid);
+        // Variety combo/golden/sticker (docs/29), idempotent refs.
+        app(Variety::class)->onCompleted($uid,$id,$rating);
     }
     /** An absent-row SELECT FOR UPDATE takes an InnoDB gap lock; independent
      * first completions can deadlock on that gap. Use the unique player/level

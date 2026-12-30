@@ -94,8 +94,16 @@ class _AnimatedLogoIntroState extends State<AnimatedLogoIntro>
   void _finish() {
     if (_finishing || _done || !mounted) return;
     _timeout?.cancel();
-    setState(() => _finishing = true);
     final fade = _noMotion ? Duration.zero : widget.fadeDuration;
+    if (fade == Duration.zero) {
+      setState(() {
+        _finishing = true;
+        _done = true;
+      });
+      widget.onFinished?.call();
+      return;
+    }
+    setState(() => _finishing = true);
     _fadeTimer = Timer(fade, () {
       if (!mounted) return;
       setState(() => _done = true);

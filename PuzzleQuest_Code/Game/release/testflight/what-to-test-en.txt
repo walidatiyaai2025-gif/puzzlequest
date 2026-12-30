@@ -1,0 +1,12 @@
+What to test in this build (TestFlight — internal group first):
+
+1. Launch, sign in, and complete a full level through to the result screen.
+2. Home screen, journey map, and navigation between worlds.
+3. Noor, the in-game guide, and in-level hints.
+4. Daily challenge, reward wheel, missions, and rewards (coins / rewarded ads).
+5. Haptics: a distinct vibration when a piece lands in the wrong place, and success feedback on completion.
+6. Report/block a user, and account deletion from Settings.
+7. App Tracking Transparency prompt (accept and decline), notifications, sound and music.
+8. Arabic language and RTL layout on every screen; offline play, then reconnecting.
+
+Please report: device, iOS version, build number, and steps to reproduce any issue with a screenshot.

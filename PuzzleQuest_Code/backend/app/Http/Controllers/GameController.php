@@ -30,8 +30,34 @@ final class GameController extends Controller {
         $d['piece_id']??null));}
     public function reserve(Request $r,string $id){$d=$r->validate(['resource'=>'required|in:hints,shuffle_uses,full_image_uses','quantity'=>'required|integer|between:1,10']);return response()->json($this->game->reserve($this->uid($r),$id,$d['resource'],$d['quantity']));}
     public function sync(Request $r,string $id){$events=$this->events($r,'journal');$d=$r->validate(['elapsed_ms'=>'required|integer|min:0','allocations'=>'present|array|max:30','allocations.*.allocation_id'=>'required|uuid','allocations.*.used'=>'required|integer|min:0']);return response()->json($this->game->sync($this->uid($r),$id,$events,$d['elapsed_ms'],$d['allocations']));}
-    public function shop(){
+    public function shop(Request $r){
         $offers=config('puzzlequest.rules.store.offers');
+        $monetization=app(\App\Services\Monetization::class)->state($this->uid($r));
+        foreach($offers as &$offer){
+            if(($offer['id']??null)==='starter_pack'){
+                // Charged price is the sticky A/B variant price; timing
+                // eligibility is server state, rendered honestly.
+                $offer['price_coins']=$monetization['starter']['price_coins'];
+                $offer['eligible']=$monetization['starter']['eligible'];
+                $offer['eligibility_reason']=$monetization['starter']['reason'];
+                $offer['window_ends_at']=$monetization['starter']['window_ends_at'];
+            }
+        }
+        unset($offer);
+        foreach((array)config('server_data.cosmetic_offers',[]) as $cosmetic){
+            $owned=DB::table('claims')->where('user_id',$this->uid($r))
+                ->where('type','purchase_once')->where('reference',$cosmetic['id'])->exists();
+            $offers[]=['id'=>$cosmetic['id'],'title'=>$cosmetic['title'],
+                'title_ar'=>$cosmetic['title_ar']??$cosmetic['title'],
+                'price_coins'=>(int)$cosmetic['price_coins'],'grants'=>[],
+                'once_per_player'=>true,'cosmetic'=>true,'owned'=>$owned,
+                'eligible'=>!$owned];
+        }
+        $offers[]=['id'=>'remove_ads','title'=>'Remove Ads',
+            'price_coins'=>$monetization['remove_ads']['price_coins'],
+            'grants'=>[],'once_per_player'=>true,
+            'owned'=>$monetization['remove_ads']['owned'],
+            'eligible'=>!$monetization['remove_ads']['owned']];
         $art=app(\App\Services\Settings::class)->get('shop_offer_art',[]);
         if(!is_array($art))$art=[];
         $assetIds=[];
@@ -50,7 +76,7 @@ final class GameController extends Controller {
             ];
         }
         unset($offer);
-        return response()->json(['offers'=>$offers]);
+        return response()->json(['offers'=>$offers,'monetization'=>$monetization]);
     }
     public function purchase(Request $r){$d=$r->validate(['offer_id'=>'required|string|max:50']);return response()->json($this->rewards->shop($this->uid($r),$d['offer_id'],$r->attributes->get('operation_key')));}
     public function daily(Request $r){return response()->json($this->rewards->daily($this->uid($r)));}

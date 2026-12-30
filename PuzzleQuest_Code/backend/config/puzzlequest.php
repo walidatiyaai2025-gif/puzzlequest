@@ -18,6 +18,13 @@ $config = [
     // default at runtime; already-credited awards never change retroactively.
     'first_completion_coins' => (int) env('FIRST_COMPLETION_COINS', 500),
     'repeat_completion_coins' => (int) env('REPEAT_COMPLETION_COINS', 50),
+    // Anti-farming decay (release-prep economy tuning, docs/34): the
+    // promised repeat award is paid in full for the first repeats each
+    // UTC day, then decays; rewarded-ad doubling mirrors only the
+    // first repeats of the day. First completions are unaffected.
+    'repeat_full_awards_per_day' => (int) env('REPEAT_FULL_AWARDS_PER_DAY', 5),
+    'repeat_decayed_coins' => (int) env('REPEAT_DECAYED_COINS', 10),
+    'repeat_double_awards_per_day' => (int) env('REPEAT_DOUBLE_AWARDS_PER_DAY', 2),
     'support_email' => 'info@50sols.com',
  ];
 // The installed checkpoint is authoritative, even when a PHP worker has an
