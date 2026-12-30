@@ -486,6 +486,8 @@ final class FriendsArena {
                 ?(!$row->start_confirmed?($row->start_at_ms?'countdown_pending':'preparing'):((int)$row->start_at_ms>self::nowMs()?'countdown':'active'))
                 :$row->state,'creator_id'=>$row->creator_id,
             'opponent_id'=>$row->opponent_id,'winner_id'=>$row->winner_id,
+            'reward'=>$row->mode==='async'&&$row->state==='completed'
+                ?app(SocialWave4::class)->challengeRewardFor($uid,$id):null,
             'expires_at'=>$row->expires_at,'accepted_at'=>$row->accepted_at,
             'setup_deadline_ms'=>$row->mode==='live'?(int)\Carbon\CarbonImmutable::parse($row->created_at)->addMinute()->getTimestampMs():null,
             'participants'=>$players,'snapshot_version'=>1,
@@ -659,6 +661,9 @@ final class FriendsArena {
                     'winner_id'=>$winner,'state'=>'completed','finish_reason'=>'score',
                     'finished_at'=>now(),'updated_at'=>now()]);
                 $this->closeTerminalRuns($challenge->id);
+                // Wave 4: async race reward, settled once (caps inside).
+                if($challenge->mode==='async')
+                    app(SocialWave4::class)->settleChallengeReward($challenge->id);
                 foreach([$challenge->creator_id,$challenge->opponent_id] as $recipient)
                     $this->alert((int)$recipient,'challenge-finished:'.$challenge->id,
                         'انتهى تحدي الأصدقاء. شاهد النتيجة.','Your friends challenge has finished. View results.',

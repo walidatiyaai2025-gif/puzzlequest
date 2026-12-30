@@ -5,6 +5,7 @@ import 'package:share_plus/share_plus.dart';
 import '../core/models.dart';
 import '../core/session.dart';
 import '../core/theme.dart';
+import 'social_wave4_panel.dart';
 
 /// Challenge invitation is independent of the stage unlock state: the server
 /// verifies published content, the accepted friendship and the pinned revision.
@@ -55,8 +56,8 @@ Future<bool> showFriendChallengePicker(BuildContext context,
                 selected:mode=='live',onSelected:(_)=>update(()=>mode='live')),
             ]),
             const SizedBox(height:10),
-            Text(session.tr('نفس قطع البازل ونفس الوقت للطرفين. بدون مساعدات أو إعلانات أثناء المنافسة.',
-              'Same puzzle revision and clock for both. No boosters or rewarded ads during challenges.'),
+            Text(session.tr('نفس قطع البازل ونفس الوقت للطرفين. بدون مساعدات أو إعلانات أثناء المنافسة. التحدي غير المتزامن له مكافأة عملات من السيرفر للفائز والخاسر (بحدود يومية).',
+              'Same puzzle revision and clock for both. No boosters or rewarded ads during challenges. Async races pay a server coin reward to winner and loser (daily caps apply).'),
               style:Theme.of(sheet).textTheme.bodySmall),
             const SizedBox(height:12),
             FilledButton.icon(onPressed:()=>Navigator.pop(sheet,{
@@ -317,6 +318,10 @@ class _FriendsArenaScreenState extends State<FriendsArenaScreen> {
         if(state=='completed'&&c['finish_reason']=='forfeit'||state=='completed'&&c['finish_reason']=='disconnect')
           Text(s.tr('انتهى التحدي بسبب انسحاب أو انقطاع الاتصال','Challenge decided by forfeit or disconnect'),
             style:const TextStyle(fontSize:11,color:PQColors.gold)),
+        if(state=='completed'&&number(obj(c['reward'])['coins'])>0)Text(
+          s.tr('🎁 مكافأتك: ${number(obj(c['reward'])['coins'])} عملة',
+            '🎁 Your reward: ${number(obj(c['reward'])['coins'])} coins'),
+          style:const TextStyle(color:PQColors.gold,fontWeight:FontWeight.bold)),
         if(state=='completed')Text(
           c['winner_id']==null?s.tr('تعادل','Draw'):
           number(c['winner_id'])==me?s.tr('🏆 فزت!','🏆 You won!'):
@@ -343,6 +348,9 @@ class _FriendsArenaScreenState extends State<FriendsArenaScreen> {
           if(state=='completed')TextButton.icon(
             onPressed:_acting?null:()=>_act(()=>s.api.get('social/challenges/$id')),
             icon:const Icon(Icons.refresh),label:Text(s.tr('تحديث','Refresh'))),
+          if(state=='completed')TextButton.icon(
+            onPressed:_acting?null:()=>unawaited(showShareResultCard(context,s,challengeId:id)),
+            icon:const Icon(Icons.share),label:Text(s.tr('مشاركة النتيجة','Share result'))),
         ]),
       ])));
   }
@@ -398,6 +406,7 @@ class _FriendsArenaScreenState extends State<FriendsArenaScreen> {
           challenges.isEmpty?Text(s.tr('لا توجد تحديات بعد.',
             'No challenges yet.')):
           Column(children:challenges.map(_challenge).toList())),
+        SocialWave4Panel(session:s),
       ]));
   }
 }
