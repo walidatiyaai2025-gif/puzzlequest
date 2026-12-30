@@ -1,32 +1,21 @@
 {
-  "from_version": "1.0.42",
-  "version": "1.0.43",
+  "from_version": "1.0.43",
+  "version": "1.0.44",
   "php_min": "8.3.0",
   "deployment_layout": "cpanel_fixed_subdomain_v1",
   "include_bundled_art": false,
   "include_production_vendor": false,
   "vendor_delta": false,
   "files": [
-    "app/Http/Controllers/RetentionController.php",
-    "app/Services/Ads.php",
-    "app/Services/CollectionsMastery.php",
-    "app/Services/DailyMissions.php",
+    "app/Http/Controllers/AdminController.php",
     "app/Services/Game.php",
-    "app/Services/GameplayAnalytics.php",
-    "app/Services/LiveOpsEvents.php",
-    "app/Services/LocalSchedule.php",
-    "app/Services/Notifications.php",
-    "app/Services/PerformancePolicy.php",
-    "app/Services/PlayerStreak.php",
+    "config/admin_forms.php",
     "config/puzzlequest.php",
-    "database/migrations/2026_12_29_000010_create_player_streaks.php",
-    "routes/api.php"
+    "resources/views/admin/module.blade.php"
   ],
-  "notes": "Completion reconcile + PR50 daily retention",
+  "notes": "Stuck completion repair: catalog sweep + owner repair in Players module",
   "supported_from_versions": [
-    "1.0.42"
+    "1.0.43"
   ],
-  "migrations": [
-    "2026_12_29_000010_create_player_streaks"
-  ]
+  "migrations": []
 }

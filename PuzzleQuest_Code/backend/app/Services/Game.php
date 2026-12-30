@@ -113,6 +113,10 @@ final class Game {
             ->where('level_id',$previous->id)->where('best_stars','>=',1)->exists();
     }
     public function catalog(?int $uid,?string $knownRevision=null,bool $deltaEnabled=false): array {
+        // Opening the world map must self-heal a fully placed attempt whose
+        // completing response/sync was lost, so the next stage unlocks
+        // without replaying or any manual database edit.
+        if($uid!==null)$this->reconcileUserAttempts($uid);
         $displayOrder=app(WorldDisplayOrder::class);
         $hasCustomWorldOrder=$displayOrder->savedIds()!==[];
         $publishedRank=0;
@@ -265,6 +269,60 @@ final class Game {
         $elapsed=min($this->elapsed($a),max(0,$this->effectiveLimitMs($a,$v)-1));
         $this->finish($uid,$a->id,$elapsed,true);
         return $this->owned($uid,$a->id);
+    }
+    /** Bounded sweep of the player's recent unfinished online attempts. */
+    public function reconcileUserAttempts(int $uid): int {
+        return DB::transaction(function()use($uid){
+            $ids=DB::table('attempts')->where('user_id',$uid)->where('offline',false)
+                ->whereIn('state',['playing','paused','ad_playing'])
+                ->orderByDesc('updated_at')->limit(20)->pluck('id');
+            $completed=0;
+            foreach($ids as $id){
+                $a=$this->reconcileComplete($uid,$this->owned($uid,$id));
+                if($a->state==='completed')$completed++;
+            }
+            return $completed;
+        });
+    }
+    /**
+     * Owner-verified repair for a picture the player completed locally but
+     * whose final piece events never reached the server (sync pending).
+     * Completes the latest unfinished normal attempt through the same
+     * finish() path as gameplay, so progress, next-stage unlock, coins and
+     * badges stay idempotent. Never touches daily/arena/offline attempts.
+     */
+    public function repairCompleteAttempt(int $uid,?string $levelId=null): array {
+        return DB::transaction(function()use($uid,$levelId){
+            $query=DB::table('attempts')->where('user_id',$uid)->where('offline',false)
+                ->whereIn('state',['playing','paused','ad_playing'])
+                ->whereNotExists(fn($q)=>$q->select(DB::raw(1))->from('friend_challenge_runs')
+                    ->whereColumn('friend_challenge_runs.attempt_id','attempts.id'));
+            if(DailyChallenge::tableExists())
+                $query->whereNotExists(fn($q)=>$q->select(DB::raw(1))->from('daily_challenge_entries')
+                    ->whereColumn('daily_challenge_entries.attempt_id','attempts.id'));
+            if($levelId!==null&&$levelId!=='')$query->where('level_id',$levelId);
+            $candidate=$query->orderByDesc('updated_at')->first(['id']);
+            if(!$candidate){
+                $done=DB::table('attempts')->where('user_id',$uid)->where('state','completed')
+                    ->when($levelId,fn($q)=>$q->where('level_id',$levelId))
+                    ->orderByDesc('completed_at')->value('id');
+                if($done)return $this->view($uid,$done)+['repaired'=>false,'already_completed'=>true];
+                throw new \RuntimeException('لا توجد محاولة غير مكتملة لهذا اللاعب في المرحلة المطلوبة.');
+            }
+            $a=$this->owned($uid,$candidate->id);
+            $snapshot=Json::read($a->snapshot);
+            $pieceIds=array_column($snapshot['manifest']['pieces']??[],'id');
+            if(!$pieceIds||count($pieceIds)!==(int)($snapshot['piece_count']??0))
+                throw new \RuntimeException('بيانات قطع المحاولة غير مكتملة؛ لم يتم أي تعديل.');
+            $elapsed=min($this->elapsed($a),max(0,$this->effectiveLimitMs($a,$snapshot)-1));
+            DB::table('attempts')->where('id',$a->id)->update([
+                'placed'=>Json::encode(array_values($pieceIds)),'state'=>'playing',
+                'active_since'=>null,'updated_at'=>now()]);
+            // rank_verified=false: owner repair unlocks progress/reward but
+            // must not claim a server-verified ranked completion.
+            $this->finish($uid,$a->id,$elapsed,false);
+            return $this->view($uid,$a->id)+['repaired'=>true,'already_completed'=>false];
+        });
     }
     public function view(int $uid,string $id): array {
         $a=$this->reconcileComplete($uid,$this->owned($uid,$id));$v=Json::read($a->snapshot);$elapsed=$this->elapsed($a);

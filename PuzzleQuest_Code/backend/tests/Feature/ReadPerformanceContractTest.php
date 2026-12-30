@@ -158,6 +158,45 @@ final class ReadPerformanceContractTest extends TestCase {
         $this->assertSame($result['coins_awarded'],$again['coins_awarded']);
     }
 
+    public function test_catalog_sweep_and_owner_repair_unlock_stuck_completion(): void {
+        $game=app(\App\Services\Game::class);
+        $level=DB::table('levels')->join('worlds','worlds.id','=','levels.world_id')
+            ->where('worlds.published',true)->where('levels.published',true)->whereNull('levels.previous_level_id')->first(['levels.*']);
+
+        // Fully placed but never finished: opening the catalog self-heals.
+        $uid=$this->player('Catalog sweep');
+        $attempt=$game->start(DB::table('users')->find($uid),$level->id)['id'];
+        $snapshot=\App\Support\Json::read(DB::table('attempts')->where('id',$attempt)->value('snapshot'));
+        DB::table('attempts')->where('id',$attempt)->update([
+            'placed'=>\App\Support\Json::encode(array_column($snapshot['manifest']['pieces'],'id')),
+            'state'=>'paused','elapsed_ms'=>60000,'active_since'=>null]);
+        $game->catalog($uid);
+        $this->assertSame('completed',DB::table('attempts')->where('id',$attempt)->value('state'));
+        $this->assertDatabaseHas('progress',['user_id'=>$uid,'level_id'=>$level->id]);
+
+        // Final events never reached the server (sync pending): owner repair
+        // completes through finish(), unlocks progress, grants coins once.
+        $uid2=$this->player('Owner repair');
+        $attempt2=$game->start(DB::table('users')->find($uid2),$level->id)['id'];
+        $snapshot2=\App\Support\Json::read(DB::table('attempts')->where('id',$attempt2)->value('snapshot'));
+        $pieces2=$snapshot2['manifest']['pieces'];
+        DB::table('attempts')->where('id',$attempt2)->update([
+            'placed'=>\App\Support\Json::encode(array_column(array_slice($pieces2,0,-1),'id')),
+            'state'=>'paused','elapsed_ms'=>999999999,'active_since'=>null]);
+        $repaired=$game->repairCompleteAttempt($uid2,$level->id);
+        $this->assertTrue($repaired['repaired']);
+        $this->assertSame('completed',$repaired['state']);
+        $this->assertCount(count($pieces2),$repaired['placed_piece_ids']);
+        $this->assertFalse($repaired['rank_verified']);
+        $this->assertDatabaseHas('progress',['user_id'=>$uid2,'level_id'=>$level->id]);
+        $coins=$repaired['wallet']['coins']??null;
+        $again=$game->repairCompleteAttempt($uid2,$level->id);
+        $this->assertTrue($again['already_completed']);
+        $this->assertSame($coins,$again['wallet']['coins']??null);
+        $this->assertSame(1,DB::table('ledger')->where('user_id',$uid2)
+            ->where('reference','first:'.$level->id)->count());
+    }
+
     public function test_measured_mission_window_migration_is_present_and_retry_safe(): void {
         $schema=\Illuminate\Support\Facades\Schema::class;
         $this->assertTrue($schema::hasIndex('attempts','pq_attempts_mission_window'));

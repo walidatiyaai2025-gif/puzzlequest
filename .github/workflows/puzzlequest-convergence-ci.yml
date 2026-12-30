@@ -38,8 +38,8 @@ jobs:
       - name: Install exact old and patched production dependencies
         run: |
           mkdir -p "$RUNNER_TEMP/pq-old-vendor"
-          git show 3188fc22cc56e56410ef56b2f8f6e4103625f231:PuzzleQuest_Code/backend/composer.json > "$RUNNER_TEMP/pq-old-vendor/composer.json"
-          git show 3188fc22cc56e56410ef56b2f8f6e4103625f231:PuzzleQuest_Code/backend/composer.lock > "$RUNNER_TEMP/pq-old-vendor/composer.lock"
+          git show 3ce73d0b12f3f09928123d563584dd29d38396a0:PuzzleQuest_Code/backend/composer.json > "$RUNNER_TEMP/pq-old-vendor/composer.json"
+          git show 3ce73d0b12f3f09928123d563584dd29d38396a0:PuzzleQuest_Code/backend/composer.lock > "$RUNNER_TEMP/pq-old-vendor/composer.lock"
           composer install --no-dev --prefer-dist --no-interaction --no-progress --no-scripts --optimize-autoloader
           composer install --working-dir="$RUNNER_TEMP/pq-old-vendor" --no-dev --prefer-dist --no-interaction --no-progress --no-scripts --optimize-autoloader
           python3 - <<'PY'
@@ -53,16 +53,16 @@ jobs:
           removed=sorted(set(old)-set(new))
           protected=[x for x in changed if re.search(r'(^|/)(\.env(?:\..*)?|storage|install\.key)(/|$)',x,re.I)]
           spec=json.loads(Path('release/update-files.json').read_text())
-          assert (spec['from_version'],spec['version'])==('1.0.42','1.0.43')
+          assert (spec['from_version'],spec['version'])==('1.0.43','1.0.44')
           assert spec['vendor_delta'] is False and not spec['include_production_vendor']
-          assert not [f for f in spec['files'] if f.startswith('vendor/')], 'v1.0.43 must not ship vendor files'
+          assert not [f for f in spec['files'] if f.startswith('vendor/')], 'v1.0.44 must not ship vendor files'
           generated={'composer/autoload_classmap.php','composer/autoload_static.php','composer/autoload_files.php','composer/installed.json','composer/installed.php'}
           package_changed=[c for c in changed if c not in generated]
           package_removed=[r for r in removed if r not in generated]
           assert not package_removed, 'Vendor removals require a supported deployment strategy: '+str(package_removed)
-          assert not package_changed, 'Production vendor changed vs 1.0.42 base but vendor_delta is false: '+str(package_changed)
+          assert not package_changed, 'Production vendor changed vs 1.0.43 base but vendor_delta is false: '+str(package_changed)
           assert not protected, 'Unexpected protected vendor path'
-          print('Verified no production vendor package delta vs 1.0.42 base; generated autoload metadata may differ:',sorted(set(changed)&generated))
+          print('Verified no production vendor package delta vs 1.0.43 base; generated autoload metadata may differ:',sorted(set(changed)&generated))
           PY
   laravel:
     name: Laravel API, AdMob policy and ZIP manifest
@@ -153,16 +153,16 @@ jobs:
           php -l routes/web.php
           php artisan test
 
-      - name: Confirm v1.0.43 secure ZIP contract
+      - name: Confirm v1.0.44 secure ZIP contract
         run: |
           python3 - <<'PY'
           import json
           from pathlib import Path
           spec=json.loads(Path('release/update-files.json').read_text())
-          assert (spec['from_version'],spec['version'])==('1.0.42','1.0.43')
-          assert spec['supported_from_versions']==['1.0.42']
+          assert (spec['from_version'],spec['version'])==('1.0.43','1.0.44')
+          assert spec['supported_from_versions']==['1.0.43']
           assert not spec['include_bundled_art'] and not spec['vendor_delta'] and not spec['include_production_vendor']
-          assert spec['migrations']==['2026_12_29_000010_create_player_streaks']
+          assert spec['migrations']==[]
           lock=json.loads(Path('composer.lock').read_text())
           installed={p['name']:p['version'] for p in lock['packages']}
           assert installed['laravel/framework']=='v13.46.0'
@@ -171,12 +171,12 @@ jobs:
           assert installed['symfony/var-dumper']=='v7.4.26'
           policy=json.loads(Path('composer.json').read_text())['config']['policy']['advisories']['ignore-id']
           assert set(policy)=={'PKSA-4hy6-m98j-dz9f','PKSA-8qx3-n5y5-vvnd'}
-          assert set(spec['files'])=={'app/Services/Game.php', 'app/Http/Controllers/RetentionController.php', 'config/puzzlequest.php', 'app/Services/GameplayAnalytics.php', 'app/Services/DailyMissions.php', 'app/Services/Notifications.php', 'database/migrations/2026_12_29_000010_create_player_streaks.php', 'app/Services/PerformancePolicy.php', 'app/Services/CollectionsMastery.php', 'app/Services/Ads.php', 'app/Services/LocalSchedule.php', 'app/Services/PlayerStreak.php', 'app/Services/LiveOpsEvents.php', 'routes/api.php'}
+          assert set(spec['files'])=={'app/Http/Controllers/AdminController.php','app/Services/Game.php','config/admin_forms.php','config/puzzlequest.php','resources/views/admin/module.blade.php'}
           assert len(spec['files'])==len(set(spec['files']))
           assert all('..' not in Path(f).parts for f in spec['files'])
           assert 'VERSION' not in spec['files'] and not [f for f in spec['files'] if f.startswith('vendor/')]
-          assert Path('VERSION').read_text().strip()=='1.0.43'
-          assert "'version' => '1.0.43'" in Path('config/puzzlequest.php').read_text()
+          assert Path('VERSION').read_text().strip()=='1.0.44'
+          assert "'version' => '1.0.44'" in Path('config/puzzlequest.php').read_text()
           PY
 
       - name: Validate signed Update ZIP format using ephemeral key
@@ -187,28 +187,28 @@ jobs:
           import base64,hashlib,json,os,pathlib,subprocess,sys,tempfile,zipfile
           from nacl.signing import SigningKey
           key=SigningKey.generate()
-          with tempfile.TemporaryDirectory(prefix='puzzlequest-v1.0.43-ci-') as d:
+          with tempfile.TemporaryDirectory(prefix='puzzlequest-v1.0.44-ci-') as d:
               env=os.environ.copy()
               env['PUZZLEQUEST_UPDATE_SIGNING_KEY_B64']=base64.b64encode(bytes(key)).decode()
               env['PUZZLEQUEST_UPDATE_PUBLIC_KEY_B64']=base64.b64encode(bytes(key.verify_key)).decode()
               folder=pathlib.Path(d)/'final'
               subprocess.run([sys.executable,'tools_build_cpanel_update.py','--out',str(folder)],check=True,env=env)
               spec=json.loads(pathlib.Path('release/update-files.json').read_text())
-              assert (spec['from_version'],spec['version'])==('1.0.42','1.0.43') and spec['vendor_delta'] is False
-              p=folder/'PuzzleQuest-Update-v1.0.43.zip'
+              assert (spec['from_version'],spec['version'])==('1.0.43','1.0.44') and spec['vendor_delta'] is False
+              p=folder/'PuzzleQuest-Update-v1.0.44.zip'
               with zipfile.ZipFile(p) as z:
                   assert z.testzip() is None
                   payload=z.read('release.json')
                   key.verify_key.verify(payload,base64.b64decode(z.read('release.sig').strip(),validate=True))
                   m=json.loads(payload)
-                  assert m['from_version']=='1.0.42' and m['version']=='1.0.43'
+                  assert m['from_version']=='1.0.43' and m['version']=='1.0.44'
                   assert m['git_sha']==env['GITHUB_SHA'] and m['migrations']==spec['migrations']
                   assert m['dependencies']['composer']=='unchanged'
                   assert set(m['files'])==set(spec['files'])
                   for f,digest in m['files'].items():
                       assert hashlib.sha256(z.read('payload/'+f)).hexdigest()==digest
               subprocess.run(['sha256sum','-c','SHA256SUMS.txt'],cwd=folder,check=True)
-          print('Ephemeral signed v1.0.43 update ZIP verified (no vendor delta, migrations allowed)')
+          print('Ephemeral signed v1.0.44 update ZIP verified (no vendor delta, migrations allowed)')
           PY
 
   flutter:
@@ -323,18 +323,18 @@ jobs:
           extensions: mbstring, curl, dom, fileinfo, openssl, pdo_mysql, sodium, gd, zip
       - name: Install production dependencies
         run: composer install --no-dev --prefer-dist --no-interaction --no-progress --optimize-autoloader
-      - name: Prepare disposable MariaDB databases and exact 1.0.42 base setup
+      - name: Prepare disposable MariaDB databases and exact 1.0.43 base setup
         working-directory: .
         env:
           MYSQL_PWD: pq_ci_root_only
         run: |
           mysql -h 127.0.0.1 -u root -e "CREATE DATABASE pq_fresh; CREATE DATABASE pq_upgrade; CREATE DATABASE pq_failed; CREATE DATABASE pq_recovery; CREATE USER 'pq_ci'@'%' IDENTIFIED BY 'pq_ci_test_only'; GRANT ALL ON pq_fresh.* TO 'pq_ci'@'%'; GRANT ALL ON pq_upgrade.* TO 'pq_ci'@'%'; GRANT ALL ON pq_failed.* TO 'pq_ci'@'%'; GRANT ALL ON pq_recovery.* TO 'pq_ci'@'%';"
-          git fetch --no-tags origin 3188fc22cc56e56410ef56b2f8f6e4103625f231
-          git worktree add --detach "$RUNNER_TEMP/pq-base" 3188fc22cc56e56410ef56b2f8f6e4103625f231
+          git fetch --no-tags origin 3ce73d0b12f3f09928123d563584dd29d38396a0
+          git worktree add --detach "$RUNNER_TEMP/pq-base" 3ce73d0b12f3f09928123d563584dd29d38396a0
           (cd "$RUNNER_TEMP/pq-base" && git lfs pull --include="PuzzleQuest_Code/Game/assets/**,PuzzleQuest_Code/backend/public/content/**" --exclude="")
           BASE="$RUNNER_TEMP/pq-base/PuzzleQuest_Code/backend"
           (cd "$BASE" && composer install --no-dev --prefer-dist --no-interaction --no-progress --optimize-autoloader)
-          (cd "$BASE" && PUZZLEQUEST_GIT_SHA=3188fc22cc56e56410ef56b2f8f6e4103625f231 python3 tools_build_cpanel_setup.py --output "$RUNNER_TEMP/base-setup.zip")
+          (cd "$BASE" && PUZZLEQUEST_GIT_SHA=3ce73d0b12f3f09928123d563584dd29d38396a0 python3 tools_build_cpanel_setup.py --output "$RUNNER_TEMP/base-setup.zip")
       - name: Run isolated MariaDB performance query and lock contracts
         working-directory: .
         env:
@@ -366,7 +366,7 @@ jobs:
           env['PUZZLEQUEST_UPDATE_SIGNING_KEY_B64']=base64.b64encode(bytes(key)).decode()
           env['PUZZLEQUEST_UPDATE_PUBLIC_KEY_B64']=base64.b64encode(bytes(key.verify_key)).decode()
           subprocess.run(['python3','tools_build_cpanel_update.py','--out','dist'],env=env,check=True)
-          subprocess.run(['python3','tools_build_cpanel_setup.py','--output','dist/PuzzleQuest-Setup-v1.0.43.zip'],check=True)
+          subprocess.run(['python3','tools_build_cpanel_setup.py','--output','dist/PuzzleQuest-Setup-v1.0.44.zip'],check=True)
           with open(os.environ['GITHUB_ENV'],'a') as f:f.write('PUZZLEQUEST_UPDATE_PUBLIC_KEY_B64='+env['PUZZLEQUEST_UPDATE_PUBLIC_KEY_B64']+'\n')
           PY
       - name: Exercise exact ZIPs using browser installer and installed updater on MariaDB
@@ -374,4 +374,4 @@ jobs:
         env:
           PQ_DB_PORT: '3306'
         run: |
-          python3 .github/scripts/puzzlequest-package-acceptance.py PuzzleQuest_Code/backend/dist/PuzzleQuest-Setup-v1.0.43.zip PuzzleQuest_Code/backend/dist/PuzzleQuest-Update-v1.0.43.zip "$RUNNER_TEMP/base-setup.zip"
+          python3 .github/scripts/puzzlequest-package-acceptance.py PuzzleQuest_Code/backend/dist/PuzzleQuest-Setup-v1.0.44.zip PuzzleQuest_Code/backend/dist/PuzzleQuest-Update-v1.0.44.zip "$RUNNER_TEMP/base-setup.zip"
