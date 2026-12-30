@@ -229,7 +229,7 @@ class _PublishedVillageSceneState extends State<PublishedVillageScene> {
     if(payload['mode']=='restoration_map')return _restorationMap(payload);
     final background='${payload['background_asset_id']??''}';
     final objects=arr(payload['objects']).map(obj).toList()
-      ..sort((a,b)=>number(a['z']).compareTo(number(b['z'])));
+      ..sort((a,b){final z=number(a['z']).compareTo(number(b['z']));return z!=0?z:'${a['asset_id']??a['building_id']??''}'.compareTo('${b['asset_id']??b['building_id']??''}');});
     final levels=widget.buildings.map(obj).toList();
     return LayoutBuilder(builder:(context,layout) {
       final width=layout.maxWidth, height=layout.maxHeight;

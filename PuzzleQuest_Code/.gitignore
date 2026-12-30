@@ -1,0 +1,29 @@
+# PuzzleQuest_Code local/runtime safety.
+# Root .gitignore is the authority; this file keeps the highest-risk
+# patterns next to the code that generates them. Patterns here do NOT
+# untrack already-tracked files — see ../docs/qa/PQ_PHASE0_SECURITY_AUDIT.md.
+
+# Local MariaDB/MySQL test data directory and local test-DB config
+.tools/mysql-test/
+.tools/database-test.json
+
+# Secrets / machine-local config (templates *.example stay tracked)
+**/.env
+**/.env.*
+!**/.env.example
+!**/.env.testing.example
+**/google-services.json
+**/GoogleService-Info.plist
+Game/android/local.properties
+Game/android/key.properties
+**/*.keystore
+**/*.jks
+
+# Generated artifacts
+**/desktop.ini
+**/.DS_Store
+**/Thumbs.db
+**/__pycache__/
+**/*.pyc
+**/.dart_tool/
+**/build/

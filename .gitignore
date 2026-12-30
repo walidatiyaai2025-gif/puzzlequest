@@ -42,3 +42,35 @@
 **/.turbo/
 **/build/
 **/dist/
+
+# --- Phase 0 security audit (2026-12-29): runtime DB / generated / local ---
+# MariaDB/MySQL runtime data directories must never be tracked. Adding a
+# pattern does NOT untrack already-tracked files; see
+# docs/qa/PQ_PHASE0_SECURITY_AUDIT.md for the exact deletion list.
+**/.tools/mysql-test/
+PuzzleQuest_Code/.tools/mysql-test/
+PuzzleQuest_Code/.tools/database-test.json
+**/ibdata*
+**/ib_logfile*
+**/ibtmp*
+**/aria_log*
+**/ib_buffer_pool
+**/*.frm
+**/*.ibd
+**/*.MAD
+**/*.MAI
+**/*.CSM
+**/db.opt
+**/*.sqlite-journal
+**/*-wal
+**/*-shm
+# Machine-local / OS-generated files
+**/local.properties
+**/key.properties
+**/desktop.ini
+**/.DS_Store
+**/Thumbs.db
+**/*.pyc
+**/*.pyo
+**/*.pid
+**/*.log

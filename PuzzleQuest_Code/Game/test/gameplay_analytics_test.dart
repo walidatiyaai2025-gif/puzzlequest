@@ -112,6 +112,59 @@ void main() {
     expect(prefs.getString(GameplayAnalytics.queueKey), isNull);
   });
 
+  test('retention funnel events queue with bounded properties', () async {
+    final sent = <Map<String, dynamic>>[];
+    final analytics = build((events) async => sent.addAll(events));
+    analytics.track('session_start', {
+      'days_since_first_seen': 7,
+      'session_source': 'notification',
+      'streak_days': 3,
+      'stars': 3, // wrong event: dropped, not a poison batch
+    });
+    analytics.track('streak_extended', {
+      'streak_days': 4,
+      'previous_streak_days': 3,
+    });
+    analytics.track('hint_used', {
+      'hint_source': 'whatever', // not a closed-enum value: dropped
+      'progress_pct': 140, // out of bounds: dropped
+    });
+    analytics.track('village_building_upgraded', {
+      'world_id': 'green_valley',
+      'building_id': 'bakery',
+      'building_level': 2,
+    });
+    analytics.track('mission_completed', {
+      'mission_type': 'daily_puzzle',
+      'mission_period': 'daily',
+    });
+    analytics.track('daily_challenge_abandon', {
+      'level_id': 'level_001_green_valley',
+      'progress_pct': 40,
+      'streak_days': 3,
+    });
+    await analytics.flush();
+    expect(sent.map((e) => e['name']), [
+      'session_start',
+      'streak_extended',
+      'hint_used',
+      'village_building_upgraded',
+      'mission_completed',
+      'daily_challenge_abandon',
+    ]);
+    expect(sent[0]['properties'], {
+      'days_since_first_seen': 7,
+      'session_source': 'notification',
+      'streak_days': 3,
+    });
+    expect(sent[2]['properties'], <String, dynamic>{});
+  });
+
+  test('every allowed event has a per-event property entry', () {
+    expect(GameplayAnalytics.eventProperties.keys.toSet(),
+        GameplayAnalytics.allowedEvents);
+  });
+
   test('queue is capped, dropping oldest first', () async {
     final analytics = build((_) async => throw StateError('offline'));
     for (var i = 0; i < GameplayAnalytics.maxQueued + 5; i++) {

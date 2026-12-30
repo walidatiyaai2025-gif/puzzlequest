@@ -5,7 +5,46 @@ use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\{DB,Http,Cache};
 use Illuminate\Support\Str;
 final class Ads {
+    /** Player-protection frequency caps. Admin settings may tighten these,
+     * never loosen them, so a misconfiguration cannot create an ad wall.
+     * Mirrored by PuzzleAdPolicy in Game/lib/core/ad_policy.dart and pinned
+     * by tools/contracts/test_pq_perf_ads_contract.py. */
+    public const MIN_INTERSTITIAL_MINUTES_FLOOR=8;
+    public const MIN_INTERSTITIAL_LEVELS_FLOOR=3;
+    public const MAX_INTERSTITIALS_PER_30MIN_CEILING=3;
+    public const MAX_INTERSTITIALS_PER_SESSION_CEILING=3;
+    public const MAX_INTERSTITIALS_PER_DAY_CEILING=6;
+    /** Economy invariants: rewarded ads are an optional shortcut, never a
+     * gate. Rewards are granted ONLY by the Google-signed SSV callback in
+     * verifyCallback(); requesting an ad or the SDK reward event credits
+     * nothing. Hints stay earnable without payment (starter grant, daily
+     * rewards, missions, wheel, chests, optional rewarded ads) — there is
+     * no hint paywall. The daily rewarded-hint cap bounds minting/spam
+     * while leaving far more earnable hints than a session needs. */
+    public const REWARDED_ADS_OPTIONAL=true;
+    public const REWARD_GRANT_REQUIRES_SSV=true;
+    public const HINTS_EARNABLE_WITHOUT_PAYMENT=true;
+    public const HINTS_PER_REWARDED_AD=1;
+    public const MAX_REWARDED_HINTS_PER_DAY=20;
+    /** Bound unexpired pending reward rows per player (request spam / DB
+     * growth). Genuine flows hold a handful; skip/offline ads are watched
+     * sequentially, so this never blocks a real impression sequence. */
+    public const MAX_PENDING_REWARD_REQUESTS=12;
     public function __construct(private Wallet $wallet,private Game $game,private AdConfiguration $adConfig,private Wheel $wheel){}
+    /** Clamp an admin-supplied interstitial policy into the hard caps.
+     * Missing/invalid values fall back to the protective defaults. */
+    public static function interstitialPolicy(array $policy): array {
+        $bounded=function(string $key,int $fallback,int $low,int $high)use($policy): int {
+            $value=$policy[$key]??null;
+            return is_numeric($value)?max($low,min($high,(int)$value)):$fallback;
+        };
+        $policy['min_minutes']=$bounded('min_minutes',self::MIN_INTERSTITIAL_MINUTES_FLOOR,self::MIN_INTERSTITIAL_MINUTES_FLOOR,120);
+        $policy['min_levels']=$bounded('min_levels',self::MIN_INTERSTITIAL_LEVELS_FLOOR,self::MIN_INTERSTITIAL_LEVELS_FLOOR,50);
+        $policy['max_30min']=$bounded('max_30min',self::MAX_INTERSTITIALS_PER_30MIN_CEILING,0,self::MAX_INTERSTITIALS_PER_30MIN_CEILING);
+        $policy['max_session']=$bounded('max_session',self::MAX_INTERSTITIALS_PER_SESSION_CEILING,0,self::MAX_INTERSTITIALS_PER_SESSION_CEILING);
+        $policy['max_utc_day']=$bounded('max_utc_day',self::MAX_INTERSTITIALS_PER_DAY_CEILING,0,self::MAX_INTERSTITIALS_PER_DAY_CEILING);
+        return $policy;
+    }
     public static function touchSession(int $uid,bool $optionalRead=false): void {
         // A recently recorded optional read cannot create a new ad session.
         // Keep all ad authorization and mutations on the original locked path.
@@ -94,10 +133,29 @@ final class Ads {
             'reward_request_id'=>$pending->id,'ad_unit'=>$pending->ad_unit,
             'ssv'=>['user_id'=>(string)$uid,'custom_data'=>$pending->id],
             'state'=>'pending','expires_at'=>CarbonImmutable::parse($pending->expires_at)->toIso8601String(),
-            'reused'=>true,
+            'reused'=>true,'optional'=>true,'grant_requires_ssv'=>true,
+            'reward_granted'=>false,
         ];
+        // Bounds on NEW requests only; an idempotent retry above reuses its
+        // pending row and is never counted twice. Hints remain earnable
+        // every day up to a generous cap, and through non-ad paths always.
+        if($type==='hint'){
+            $hintToday=DB::table('reward_requests')->where('user_id',$uid)
+                ->where('type','hint')
+                ->where(fn($q)=>$q->where(fn($g)=>$g->where('state','granted')
+                        ->where('updated_at','>=',now()->startOfDay()))
+                    ->orWhere(fn($p)=>$p->where('state','pending')
+                        ->where('expires_at','>',now())))
+                ->count();
+            if($hintToday>=self::MAX_REWARDED_HINTS_PER_DAY)
+                Json::fail('hint_ad_daily_cap',409);
+        }
+        $pendingTotal=DB::table('reward_requests')->where('user_id',$uid)
+            ->where('state','pending')->where('expires_at','>',now())->count();
+        if($pendingTotal>=self::MAX_PENDING_REWARD_REQUESTS)
+            Json::fail('too_many_pending_reward_requests',409);
         $id=(string)Str::uuid();DB::table('reward_requests')->insert(['id'=>$id,'user_id'=>$uid,'attempt_id'=>$attempt,'type'=>$type,'ad_unit'=>$units[0],'expires_at'=>now()->addDay(),'created_at'=>now(),'updated_at'=>now()]);
-        return ['reward_request_id'=>$id,'ad_unit'=>$units[0],'ssv'=>['user_id'=>(string)$uid,'custom_data'=>$id],'state'=>'pending','expires_at'=>now()->addDay()->toIso8601String(),'reused'=>false];
+        return ['reward_request_id'=>$id,'ad_unit'=>$units[0],'ssv'=>['user_id'=>(string)$uid,'custom_data'=>$id],'state'=>'pending','expires_at'=>now()->addDay()->toIso8601String(),'reused'=>false,'optional'=>true,'grant_requires_ssv'=>true,'reward_granted'=>false];
     }
     public function verifyCallback(string $rawQuery): array {
         // The AdMob console Verify URL probe can be an empty GET. An empty
@@ -147,7 +205,7 @@ final class Ads {
             if($r->state!=='pending'||now()->gte($r->expires_at)||$query['user_id']!==(string)$r->user_id||$normalize($query['ad_unit'])!==$normalize($r->ad_unit)||$rewardAmount===false||$rewardItem===''||strlen($rewardItem)>128||$time<$issued-300||$time>now()->getTimestamp()+300)Json::fail('invalid_ssv_binding',400);
             if(DB::table('reward_requests')->where('provider_transaction_id',$query['transaction_id'])->exists())Json::fail('ssv_transaction_reused',409);
             if($r->type==='hint'){
-                $this->wallet->change($r->user_id,'ad:'.$r->id,['hints'=>1]);
+                $this->wallet->change($r->user_id,'ad:'.$r->id,['hints'=>self::HINTS_PER_REWARDED_AD]);
             }elseif($r->type==='offline_download'){
                 // Ignore late signed views from a CONSUMED generation.
                 $challenge=DB::table('offline_download_challenges')
@@ -222,7 +280,8 @@ final class Ads {
     public function interstitial(int $uid,string $attempt): array {
         if(DB::table('friend_challenge_runs')->where('attempt_id',$attempt)->exists())return ['eligible'=>false,'reason'=>'challenge_no_ads'];
         $a=$this->game->owned($uid,$attempt);$s=DB::table('ad_sessions')->where('user_id',$uid)->lockForUpdate()->first();
-        $policy=$this->adConfig->get();
+        // Hard caps win over admin settings: tighten-only, never loosen.
+        $policy=self::interstitialPolicy($this->adConfig->get());
         if(!$policy['production_live'] || !$this->adConfig->unit('android','interstitial'))return ['eligible'=>false,'reason'=>'paid_ads_not_approved'];
         $history=DB::table('interstitial_authorizations')->where('user_id',$uid);
         $last=$s?($s->last_interstitial_at?CarbonImmutable::parse($s->last_interstitial_at):null):null;
