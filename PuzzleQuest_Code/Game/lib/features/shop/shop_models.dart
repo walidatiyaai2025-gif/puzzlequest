@@ -13,11 +13,21 @@ library;
 /// In-game currencies shown in the shop. Real-money prices are never
 /// modelled as numbers the UI can act on; they arrive as a pre-formatted
 /// [ShopPrice.label] from the store/server.
-enum ShopCurrency { coins, gems }
+/// [hints] is the live second resource; there is no gems currency in
+/// the server economy, so server catalogs must use [hints], never gems.
+enum ShopCurrency { coins, gems, hints }
 
 extension ShopCurrencyAr on ShopCurrency {
-  String get labelAr => this == ShopCurrency.coins ? 'عملة' : 'جوهرة';
-  String get pluralAr => this == ShopCurrency.coins ? 'عملات' : 'جواهر';
+  String get labelAr => switch (this) {
+        ShopCurrency.coins => 'عملة',
+        ShopCurrency.gems => 'جوهرة',
+        ShopCurrency.hints => 'تلميح',
+      };
+  String get pluralAr => switch (this) {
+        ShopCurrency.coins => 'عملات',
+        ShopCurrency.gems => 'جواهر',
+        ShopCurrency.hints => 'تلميحات',
+      };
 }
 
 /// How an item is paid for.

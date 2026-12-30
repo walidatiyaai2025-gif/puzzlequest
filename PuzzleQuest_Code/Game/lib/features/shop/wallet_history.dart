@@ -257,12 +257,16 @@ class WalletBalanceBar extends StatelessWidget {
     required this.balanceGems,
     this.onAddCoins,
     this.onAddGems,
+    this.secondCurrency = ShopCurrency.gems,
   });
 
   final int balanceCoins;
   final int balanceGems;
   final VoidCallback? onAddCoins;
   final VoidCallback? onAddGems;
+
+  /// The live economy's second balance is hints, not gems (docs/33).
+  final ShopCurrency secondCurrency;
 
   @override
   Widget build(BuildContext context) {
@@ -278,7 +282,7 @@ class WalletBalanceBar extends StatelessWidget {
         const SizedBox(width: PQSpace.x2),
         Expanded(
           child: _BalanceChip(
-            currency: ShopCurrency.gems,
+            currency: secondCurrency,
             amount: balanceGems,
             onAdd: onAddGems,
           ),

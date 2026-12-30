@@ -41,6 +41,9 @@ class MegaShopScreen extends StatelessWidget {
     this.reduceMotion,
     this.now,
     this.showAppBar = true,
+    this.secondCurrency = ShopCurrency.gems,
+    this.coinPacksTitleAr = 'حزم العملات',
+    this.gemPacksTitleAr = 'حزم الجواهر',
   });
 
   final ShopCatalog catalog;
@@ -69,6 +72,12 @@ class MegaShopScreen extends StatelessWidget {
   /// Injectable clock for countdowns (tests).
   final DateTime Function()? now;
   final bool showAppBar;
+
+  /// Live economy: second balance is hints (docs/33), section titles
+  /// then name the real packs instead of invented coin/gem packs.
+  final ShopCurrency secondCurrency;
+  final String coinPacksTitleAr;
+  final String gemPacksTitleAr;
 
   /// Routes a purchase: insufficient in-game balance opens the earn
   /// sheet; otherwise the host callback fires.
@@ -103,6 +112,7 @@ class MegaShopScreen extends StatelessWidget {
             WalletBalanceBar(
               balanceCoins: balanceCoins,
               balanceGems: balanceGems,
+              secondCurrency: secondCurrency,
             ),
             if (catalog.isPlaceholder) ...[
               const SizedBox(height: PQSpace.x3),
@@ -142,8 +152,8 @@ class MegaShopScreen extends StatelessWidget {
               ),
             ],
             if (catalog.coinPacks.isNotEmpty) ...[
-              const ShopSectionTitle(
-                  titleAr: 'حزم العملات',
+              ShopSectionTitle(
+                  titleAr: coinPacksTitleAr,
                   icon: Icons.monetization_on_rounded),
               CurrencyPackGrid(
                 packs: catalog.coinPacks,
@@ -152,8 +162,8 @@ class MegaShopScreen extends StatelessWidget {
               ),
             ],
             if (catalog.gemPacks.isNotEmpty) ...[
-              const ShopSectionTitle(
-                  titleAr: 'حزم الجواهر', icon: Icons.diamond_rounded),
+              ShopSectionTitle(
+                  titleAr: gemPacksTitleAr, icon: Icons.lightbulb_rounded),
               CurrencyPackGrid(
                 packs: catalog.gemPacks,
                 onPurchase: (pack) => _guardedPurchase(

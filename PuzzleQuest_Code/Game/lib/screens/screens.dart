@@ -50,6 +50,7 @@ import '../features/settings/settings.dart' as mega_settings;
 import '../features/onboarding/onboarding.dart' as onboarding;
 import '../features/variety/variety.dart' as variety;
 import '../features/polish/polish.dart' as polish;
+import '../features/server_data/server_data.dart' as server_data;
 import '../core/content.dart';
 import '../core/studio_artwork.dart';
 import 'dart:typed_data';
@@ -98,6 +99,7 @@ const _screenTitles=<int, List<String>>{
   47:['المتجر الجديد','New Shop'],48:['المجتمع','Community'],
   51:['ألبوم الملصقات والقرية','Sticker Album & Village'],
   49:['الفعاليات','Events'],50:['الإعدادات الجديدة','New Settings'],
+  52:['مركز المكافآت','Rewards Hub'],
 };
 
 /// Ordered CMS levels only: never skip a locked or unpublished stage.
@@ -245,6 +247,8 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
   // Wheel/daily home state: these fetch keys are not in Session's safe
   // cache set, so the integrator keeps the last server response here.
   Map<String,dynamic> _megaWheelState={},_megaDailyState={},_varietyState={},_monetizationState={};
+  // Server-data (docs/33): last shop/achievements/events/social/retention payloads.
+  Map<String,dynamic> _shopCatalog={},_achievementsData={},_eventsData={},_socialData={},_retentionData={};
   late final PageController _homeScenePages;
   late final PageController _homeCollectionPages;
   late final PageController _collectionWorldPages;
@@ -634,6 +638,7 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
     case 49:return _megaEvents();
     case 50:return _megaSettingsScreen();
     case 51:return variety.VarietyScreen(session:s);
+    case 52:return _retentionHub();
     default:return PQEmpty(text:_title());
   }}
   // ---- MEGA screens (cases 45-50, docs/20-27) ----
@@ -688,9 +693,17 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
   Widget _megaProfile(){
     _kickHomeQuery('collections','collections');
     _kickHomeQuery('wheel-home','rewards/wheel');
+    _kickHomeQuery('achievements-data','achievements');
     final pictures=arr(s.cached('collections')['pictures']);
     final level=number(s.player['level']);
-    return mega_profile.ProfileScreen(
+    return Column(children:[
+      Padding(padding:const EdgeInsets.fromLTRB(16,12,16,0),
+        child:SizedBox(width:double.infinity,child:FilledButton.icon(
+          key:const ValueKey('profile-open-retention'),
+          onPressed:()=>unawaited(_navigate(52)),
+          icon:const Icon(Icons.card_giftcard_rounded),
+          label:Text(s.tr('مركز المكافآت','Rewards Hub'))))),
+      Expanded(child:mega_profile.ProfileScreen(
       showAppBar:false,
       data:mega_profile.ProfileData(
         displayName:s.displayName,
@@ -714,50 +727,159 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
           puzzlesSolved:pictures.length,
           totalStars:s.authenticated?s.stars:0,
           streakDays:number(_megaWheelState['streak_days'])),
-        // Achievements/collection need server data; empty beats sample.
-        achievements:const [],
+        // Server achievements (docs/33); empty until the fetch lands.
+        achievements:server_data.achievementsFromServer(_achievementsData),
         collectionPages:const []),
-      // No server endpoints for frames/claims/sharing yet: null disables.
+      // Frames/sharing still have no server endpoint: null disables.
       onFrameSelected:null,
-      onClaimAchievement:null,
-      onShareCardPng:null);
+      onClaimAchievement:(achievement)=>unawaited(_claimAchievement(achievement.id)),
+      onShareCardPng:null))]);
   }
 
+  /// Server-data mutation: operation-idempotent POST, then drop the
+  /// cached reads it invalidates so screens rebuild from fresh state.
+  Future<bool> _serverMutate(String endpoint,
+      [Map<String,dynamic> data=const {}]) async {
+    if(!s.authenticated||s.offline){
+      _notice(s.tr('سجّل الدخول واتصل بالإنترنت أولًا.',
+        'Sign in and connect to the internet first.'));
+      return false;
+    }
+    try{
+      await s.mutate(endpoint,data);
+      if(mounted)setState((){
+        for(final key in const ['shop-catalog','achievements-data',
+            'events-data','social-summary','retention-data',
+            'monetization-home'])_queries.remove(key);
+      });
+      return true;
+    }catch(e){
+      if(mounted)_notice(_errorText(e));
+      return false;
+    }
+  }
+  Future<void> _claimAchievement(String id) async {
+    if(await _serverMutate('achievements/$id/claim'))
+      _notice(s.tr('تم استلام مكافأة الإنجاز.','Achievement reward claimed.'));
+  }
+  void _buyOffer(String offerId)=>unawaited(() async {
+    if(await _serverMutate('shop/purchases',{'offer_id':offerId}))
+      _notice(s.tr('تم الشراء بنجاح.','Purchase complete.'));
+  }());
+
   Widget _megaShop(){
-    void placeholderNotice()=>_notice(s.tr(
-      'المتجر الجديد للعرض التجريبي فقط حاليًا — الشراء الحقيقي من المتجر الحالي.',
-      'The new shop is a labelled preview for now — real purchases stay in the current shop.'));
+    _kickHomeQuery('shop-catalog','shop/catalog');
+    final loaded=_shopCatalog.isNotEmpty;
     return mega_shop.MegaShopScreen(
       showAppBar:false,
-      // Clearly-badged placeholder catalog (docs/23): never fulfilled.
-      catalog:mega_shop.ShopCatalog.placeholder(),
+      // Real server catalog (docs/33); empty until loaded, never the
+      // placeholder catalog in the shipped navigation.
+      catalog:loaded
+        ?server_data.shopCatalogFromServer(_shopCatalog)
+        :const mega_shop.ShopCatalog(),
       balanceCoins:s.authenticated?s.coins:0,
       balanceGems:s.authenticated?s.hints:0,
-      onPurchasePack:(_)=>placeholderNotice(),
-      onPurchaseBundle:(_)=>placeholderNotice(),
-      onPurchaseLimitedOffer:(_)=>placeholderNotice(),
-      onClaimPiggyBank:() async { placeholderNotice(); return false; },
-      onPurchaseRemoveAds:placeholderNotice,
+      secondCurrency:mega_shop.ShopCurrency.hints,
+      coinPacksTitleAr:s.tr('حزم المساعدة','Helper Packs'),
+      gemPacksTitleAr:s.tr('تلميحات ومساعدات','Hints & Helpers'),
+      walletHistory:server_data.walletHistoryFromServer(_shopCatalog),
+      onPurchasePack:(pack)=>_buyOffer(pack.id),
+      onPurchaseBundle:(bundle)=>_buyOffer(bundle.id),
+      onPurchaseLimitedOffer:(offer)=>_buyOffer(offer.id),
+      onClaimPiggyBank:()=>_serverMutate('monetization/piggy/break'),
+      onPurchaseRemoveAds:()=>_buyOffer('remove_ads'),
       onOpenWheel:()=>unawaited(_navigate(43)),
       onOpenMissions:()=>unawaited(_navigate(8)),
       reduceMotion:s.reduceMotion);
   }
 
-  Widget _megaSocial()=>mega_social.SocialHubScreen(
-    // Empty defaults with friendly empty states until social endpoints
-    // exist (docs/24); no fake friends/gifts/league rows.
-    quality:_life,
-    callbacks:mega_social.SocialCallbacks(
-      // Invite/challenge creation lives in the existing Friends Arena.
-      onInviteFriend:()=>unawaited(_navigate(42)),
-      onRefresh:() async { if(mounted) setState(() {}); }),
-    onBack:()=>Navigator.maybePop(context));
+  Widget _megaSocial(){
+    _kickHomeQuery('social-summary','social/summary');
+    final data=server_data.socialFromServer(
+      _socialData,number(s.player['id']));
+    return mega_social.SocialHubScreen(
+      friends:data.friends,
+      gifts:data.gifts,
+      challenges:data.challenges,
+      // No club system on the server yet: honest empty state.
+      club:null,
+      leagueEntries:data.leagueEntries,
+      leagueConfig:data.leagueConfig,
+      quality:_life,
+      callbacks:mega_social.SocialCallbacks(
+        onSendGift:(friend)=>_serverMutate('social/gifts',
+          {'recipient_id':int.tryParse(friend.id)??0}),
+        onClaimGift:(gift)=>_serverMutate('social/gifts/${gift.id}/claim'),
+        onAcceptChallenge:(challenge)=>_serverMutate(
+          'social/challenges/${challenge.id}/accept'),
+        onDeclineChallenge:(challenge)=>_serverMutate(
+          'social/challenges/${challenge.id}/decline'),
+        onChallengeFriend:(_)=>unawaited(_navigate(42)),
+        onInviteFriend:()=>unawaited(_navigate(42)),
+        onRefresh:() async {
+          _queries.remove('social-summary');
+          _kickHomeQuery('social-summary','social/summary');
+        }),
+      onBack:()=>Navigator.maybePop(context));
+  }
 
-  Widget _megaEvents()=>mega_events.EventCalendarScreen(
-    // No server event schedule yet: an honest empty calendar (docs/25).
-    events:const [],
-    today:DateTime.now(),
-    onBack:()=>Navigator.maybePop(context));
+  Widget _megaEvents(){
+    _kickHomeQuery('events-data','events');
+    final season=server_data.seasonFromServer(_eventsData);
+    return Column(children:[
+      Expanded(child:mega_events.EventCalendarScreen(
+        events:server_data.eventsFromServer(_eventsData),
+        today:DateTime.now(),
+        onEventTap:(event){
+          if(event.kind==mega_events.GameEventKind.season&&season!=null)
+            unawaited(Navigator.push(context,MaterialPageRoute(
+              builder:(_)=>_seasonPassPage(season))));
+          else if(event.id.startsWith('weekend-'))
+            unawaited(_serverMutate('events/weekend/claim'));
+          else if(event.kind==mega_events.GameEventKind.daily)
+            unawaited(_navigate(44));
+        },
+        onBack:()=>Navigator.maybePop(context))),
+      if(season!=null)Padding(
+        padding:const EdgeInsets.fromLTRB(16,0,16,12),
+        child:SizedBox(width:double.infinity,child:FilledButton.icon(
+          key:const ValueKey('events-open-season'),
+          onPressed:()=>unawaited(Navigator.push(context,
+            MaterialPageRoute(builder:(_)=>_seasonPassPage(season)))),
+          icon:const Icon(Icons.workspace_premium_rounded),
+          label:Text(s.tr('تذكرة الموسم','Season Pass'))))),
+    ]);
+  }
+  Widget _seasonPassPage(mega_events.SeasonPassState season)=>
+    mega_events.SeasonPassScreen(
+      state:season,
+      now:DateTime.now(),
+      onClaim:(tier,premium)=>unawaited(() async {
+        if(await _serverMutate('events/season/claim',
+            {'tier':tier.tier,'premium':premium})&&mounted)
+          Navigator.maybePop(context);
+      }()),
+      onUnlockPremium:season.premiumOwned?null:()=>unawaited(() async {
+        if(await _serverMutate('events/season/premium')&&mounted)
+          Navigator.maybePop(context);
+      }()),
+      onBack:()=>Navigator.maybePop(context));
+
+  /// Retention hub (screen 52): server state, taps route to owners.
+  Widget _retentionHub(){
+    _kickHomeQuery('retention-data','retention');
+    return server_data.RetentionScreen(
+      data:server_data.RetentionData.fromJson(_retentionData),
+      loading:_retentionData.isEmpty&&s.authenticated&&!s.offline,
+      onDailyReward:()=>unawaited(_navigate(33)),
+      onWheel:()=>unawaited(_navigate(43)),
+      onMissions:()=>unawaited(_navigate(8)),
+      onDailyChallenge:()=>unawaited(_navigate(44)),
+      onAchievements:()=>unawaited(_navigate(46)),
+      onEvents:()=>unawaited(_navigate(49)),
+      onWeekendClaim:()=>unawaited(_serverMutate('events/weekend/claim')),
+      onBack:()=>Navigator.maybePop(context));
+  }
 
   Widget _megaSettingsScreen(){
     final controller=_megaSettingsController??=
@@ -1170,6 +1292,11 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
         if(key=='variety-home')_varietyState=data;
         if(key=='monetization-home'){_monetizationState=data;
           PuzzleAdPolicy.instance.applyMonetizationState(data);}
+        if(key=='shop-catalog')_shopCatalog=data;
+        if(key=='achievements-data')_achievementsData=data;
+        if(key=='events-data')_eventsData=data;
+        if(key=='social-summary')_socialData=data;
+        if(key=='retention-data')_retentionData=data;
       });
     },onError:(Object _) {}));
   }
@@ -1192,6 +1319,8 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
     child:ListView(scrollDirection:Axis.horizontal,
       padding:const EdgeInsets.symmetric(horizontal:12,vertical:4),
       children:[
+        _megaEntry(Icons.card_giftcard_rounded,
+          s.tr('مركز المكافآت','Rewards Hub'),()=>_navigate(52)),
         _megaEntry(Icons.map_rounded,s.tr('خريطة الرحلة','Journey Map'),
           ()=>_navigate(45,{'world':activeWorld})),
         _megaEntry(Icons.badge_rounded,s.tr('ملفي','My Profile'),()=>_navigate(46)),
@@ -1219,6 +1348,7 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
     _kickHomeQuery('missions','missions');
     _kickHomeQuery('variety-home','variety/state');
     _kickHomeQuery('monetization-home','monetization/state');
+    _kickHomeQuery('events-data','events');
     final future=s.authenticated&&!s.offline
       ?_queries.putIfAbsent('collections',()=>s.fetch('collections','collections'))
       :null;
@@ -1296,7 +1426,17 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
             missionsClaimable:missions
               .where((m)=>m['eligible']==true && m['claimed']!=true).length,
             streakDays:number(wheel['streak_days'])),
-          event:null,
+          // Live server event banner (docs/33); null until loaded.
+          event:(){
+            final live=server_data.eventsFromServer(_eventsData)
+              .where((e)=>e.isLiveAt(DateTime.now())&&
+                e.kind!=mega_events.GameEventKind.daily).toList();
+            if(live.isEmpty)return null;
+            final e=live.first;
+            return mega_home.MegaHomeEvent(title:e.titleAr,
+              subtitle:e.rewardLabelAr.isEmpty?e.subtitleAr:e.rewardLabelAr);
+          }(),
+          onEventTap:()=>unawaited(_navigate(49)),
           loading:snapshot.connectionState==ConnectionState.waiting &&
             data.isEmpty,
           reduceMotion:s.reduceMotion,

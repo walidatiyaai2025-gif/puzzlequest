@@ -22,14 +22,19 @@ class CurrencyIcon extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final coins = currency == ShopCurrency.coins;
     return Semantics(
       label: currency.pluralAr,
       image: true,
       child: Icon(
-        coins ? Icons.monetization_on_rounded : Icons.diamond_rounded,
+        switch (currency) {
+          ShopCurrency.coins => Icons.monetization_on_rounded,
+          ShopCurrency.gems => Icons.diamond_rounded,
+          ShopCurrency.hints => Icons.lightbulb_rounded,
+        },
         size: size,
-        color: coins ? PQColors.gold : const Color(0xFF4DD8E6),
+        color: currency == ShopCurrency.coins
+            ? PQColors.gold
+            : const Color(0xFF4DD8E6),
       ),
     );
   }
