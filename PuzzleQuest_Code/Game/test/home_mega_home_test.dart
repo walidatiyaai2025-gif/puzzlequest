@@ -72,6 +72,9 @@ void main() {
 
   testWidgets('renders Arabic RTL home: header, carousel, hub, event',
       (tester) async {
+    tester.view.physicalSize = const Size(800, 2400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
     await tester.pumpWidget(_host(_full()));
     await tester.pump();
 
@@ -101,6 +104,9 @@ void main() {
 
   testWidgets('callbacks fire for quick play, world, and wheel',
       (tester) async {
+    tester.view.physicalSize = const Size(800, 2400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
     var quickPlays = 0;
     var wheelTaps = 0;
     MegaHomeWorld? tappedWorld;

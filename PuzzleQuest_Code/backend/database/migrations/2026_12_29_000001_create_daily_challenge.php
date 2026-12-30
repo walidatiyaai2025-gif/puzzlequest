@@ -8,10 +8,12 @@ use Illuminate\Support\Facades\Schema;
  * day plus one entry per player per day, linked to the existing attempts
  * system. No existing table, wallet, progress or published content is
  * altered; dropping these two tables fully rolls the feature back.
+ * up() is retry-safe: MariaDB DDL implicitly commits, so a partial
+ * failure must be resumable by re-running the migration.
  */
 return new class extends Migration {
     public function up(): void {
-        Schema::create('daily_challenges', function (Blueprint $t) {
+        if (!Schema::hasTable('daily_challenges')) Schema::create('daily_challenges', function (Blueprint $t) {
             $t->date('date_utc')->primary();
             $t->string('level_id');
             $t->uuid('revision_id');
@@ -19,7 +21,7 @@ return new class extends Migration {
             $t->foreign('level_id')->references('id')->on('levels');
             $t->foreign('revision_id')->references('id')->on('content_revisions');
         });
-        Schema::create('daily_challenge_entries', function (Blueprint $t) {
+        if (!Schema::hasTable('daily_challenge_entries')) Schema::create('daily_challenge_entries', function (Blueprint $t) {
             $t->id();
             $t->date('date_utc');
             $t->foreignId('user_id')->constrained()->cascadeOnDelete();

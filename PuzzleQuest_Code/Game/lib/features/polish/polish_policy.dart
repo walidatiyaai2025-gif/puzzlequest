@@ -334,7 +334,7 @@ class PqStarParticle {
 
   double opacityAt(double t) {
     final u = t.clamp(0.0, 1.0).toDouble();
-    return u < 0.7 ? 1.0 : 1.0 - (u - 0.7) / 0.3;
+    return (u < 0.7 ? 1.0 : 1.0 - (u - 0.7) / 0.3).clamp(0.0, 1.0).toDouble();
   }
 }
 

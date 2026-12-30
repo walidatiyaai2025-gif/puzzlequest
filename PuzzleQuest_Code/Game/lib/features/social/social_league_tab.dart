@@ -281,11 +281,12 @@ class SocialLeagueTab extends StatelessWidget {
       ),
     );
     return Semantics(
-      explicitChildNodes: true,
+      container: true,
       label: up
           ? 'صعد ${socialArabicDigits(delta)} مراكز'
           : 'هبط ${socialArabicDigits(delta.abs())} مراكز',
-      child: TweenAnimationBuilder<double>(
+      child: ExcludeSemantics(
+        child: TweenAnimationBuilder<double>(
         // يبدأ منزاحًا عكس اتجاه الحركة ثم يستقر في مكانه.
         tween: Tween(begin: up ? 10.0 : -10.0, end: 0),
         duration: quality.animates
@@ -300,6 +301,7 @@ class SocialLeagueTab extends StatelessWidget {
           ),
         ),
         child: chip,
+        ),
       ),
     );
   }

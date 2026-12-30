@@ -9,10 +9,12 @@ use Illuminate\Support\Facades\Schema;
  * No existing table, wallet, progress or published content is altered;
  * dropping this table fully rolls the feature back. Rows are pruned
  * after the configured retention window (config/analytics.php).
+ * up() is retry-safe: MariaDB DDL implicitly commits, so a partial
+ * failure must be resumable by re-running the migration.
  */
 return new class extends Migration {
     public function up(): void {
-        Schema::create('gameplay_analytics_events', function (Blueprint $t) {
+        if (!Schema::hasTable('gameplay_analytics_events')) Schema::create('gameplay_analytics_events', function (Blueprint $t) {
             $t->id();
             $t->foreignId('user_id')->constrained()->cascadeOnDelete();
             // Client-generated UUID; unique per player so offline queue

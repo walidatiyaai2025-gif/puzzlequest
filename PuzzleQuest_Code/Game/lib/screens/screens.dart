@@ -50,7 +50,6 @@ import '../features/settings/settings.dart' as mega_settings;
 import '../features/onboarding/onboarding.dart' as onboarding;
 import '../features/variety/variety.dart' as variety;
 import '../features/polish/polish.dart' as polish;
-import '../features/server_data/server_data.dart' as server_data;
 import '../core/content.dart';
 import '../core/studio_artwork.dart';
 import 'dart:typed_data';
@@ -99,7 +98,6 @@ const _screenTitles=<int, List<String>>{
   47:['المتجر الجديد','New Shop'],48:['المجتمع','Community'],
   51:['ألبوم الملصقات والقرية','Sticker Album & Village'],
   49:['الفعاليات','Events'],50:['الإعدادات الجديدة','New Settings'],
-  52:['مركز المكافآت','Rewards Hub'],
 };
 
 /// Ordered CMS levels only: never skip a locked or unpublished stage.
@@ -247,8 +245,19 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
   // Wheel/daily home state: these fetch keys are not in Session's safe
   // cache set, so the integrator keeps the last server response here.
   Map<String,dynamic> _megaWheelState={},_megaDailyState={},_varietyState={},_monetizationState={};
-  // Server-data (docs/33): last shop/achievements/events/social/retention payloads.
-  Map<String,dynamic> _shopCatalog={},_achievementsData={},_eventsData={},_socialData={},_retentionData={};
+  // Retention/social hub (docs/33): server data only, loaded lazily on
+  // first open; null lists = not loaded yet (loading/error shown honestly,
+  // never sample rows). Keyed by bearer so account switches reload.
+  String? _socialBearer,_eventsBearer;
+  bool _socialLoading=false,_eventsLoading=false;
+  String? _socialError,_eventsError;
+  List<mega_social.SocialFriend>? _socialFriends;
+  List<mega_social.SocialGift> _socialGifts=const [];
+  mega_social.SocialClub? _socialClub;
+  List<mega_social.SocialLeagueEntry> _socialLeague=const [];
+  mega_social.SocialLeagueConfig _socialLeagueConfig=
+    const mega_social.SocialLeagueConfig();
+  List<mega_events.GameEvent>? _megaEventRows;
   late final PageController _homeScenePages;
   late final PageController _homeCollectionPages;
   late final PageController _collectionWorldPages;
@@ -638,7 +647,6 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
     case 49:return _megaEvents();
     case 50:return _megaSettingsScreen();
     case 51:return variety.VarietyScreen(session:s);
-    case 52:return _retentionHub();
     default:return PQEmpty(text:_title());
   }}
   // ---- MEGA screens (cases 45-50, docs/20-27) ----
@@ -693,17 +701,9 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
   Widget _megaProfile(){
     _kickHomeQuery('collections','collections');
     _kickHomeQuery('wheel-home','rewards/wheel');
-    _kickHomeQuery('achievements-data','achievements');
     final pictures=arr(s.cached('collections')['pictures']);
     final level=number(s.player['level']);
-    return Column(children:[
-      Padding(padding:const EdgeInsets.fromLTRB(16,12,16,0),
-        child:SizedBox(width:double.infinity,child:FilledButton.icon(
-          key:const ValueKey('profile-open-retention'),
-          onPressed:()=>unawaited(_navigate(52)),
-          icon:const Icon(Icons.card_giftcard_rounded),
-          label:Text(s.tr('مركز المكافآت','Rewards Hub'))))),
-      Expanded(child:mega_profile.ProfileScreen(
+    return mega_profile.ProfileScreen(
       showAppBar:false,
       data:mega_profile.ProfileData(
         displayName:s.displayName,
@@ -727,157 +727,150 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
           puzzlesSolved:pictures.length,
           totalStars:s.authenticated?s.stars:0,
           streakDays:number(_megaWheelState['streak_days'])),
-        // Server achievements (docs/33); empty until the fetch lands.
-        achievements:server_data.achievementsFromServer(_achievementsData),
+        // Achievements/collection need server data; empty beats sample.
+        achievements:const [],
         collectionPages:const []),
-      // Frames/sharing still have no server endpoint: null disables.
+      // No server endpoints for frames/claims/sharing yet: null disables.
       onFrameSelected:null,
-      onClaimAchievement:(achievement)=>unawaited(_claimAchievement(achievement.id)),
-      onShareCardPng:null))]);
+      onClaimAchievement:null,
+      onShareCardPng:null);
   }
-
-  /// Server-data mutation: operation-idempotent POST, then drop the
-  /// cached reads it invalidates so screens rebuild from fresh state.
-  Future<bool> _serverMutate(String endpoint,
-      [Map<String,dynamic> data=const {}]) async {
-    if(!s.authenticated||s.offline){
-      _notice(s.tr('سجّل الدخول واتصل بالإنترنت أولًا.',
-        'Sign in and connect to the internet first.'));
-      return false;
-    }
-    try{
-      await s.mutate(endpoint,data);
-      if(mounted)setState((){
-        for(final key in const ['shop-catalog','achievements-data',
-            'events-data','social-summary','retention-data',
-            'monetization-home'])_queries.remove(key);
-      });
-      return true;
-    }catch(e){
-      if(mounted)_notice(_errorText(e));
-      return false;
-    }
-  }
-  Future<void> _claimAchievement(String id) async {
-    if(await _serverMutate('achievements/$id/claim'))
-      _notice(s.tr('تم استلام مكافأة الإنجاز.','Achievement reward claimed.'));
-  }
-  void _buyOffer(String offerId)=>unawaited(() async {
-    if(await _serverMutate('shop/purchases',{'offer_id':offerId}))
-      _notice(s.tr('تم الشراء بنجاح.','Purchase complete.'));
-  }());
 
   Widget _megaShop(){
-    _kickHomeQuery('shop-catalog','shop/catalog');
-    final loaded=_shopCatalog.isNotEmpty;
+    void placeholderNotice()=>_notice(s.tr(
+      'المتجر الجديد للعرض التجريبي فقط حاليًا — الشراء الحقيقي من المتجر الحالي.',
+      'The new shop is a labelled preview for now — real purchases stay in the current shop.'));
     return mega_shop.MegaShopScreen(
       showAppBar:false,
-      // Real server catalog (docs/33); empty until loaded, never the
-      // placeholder catalog in the shipped navigation.
-      catalog:loaded
-        ?server_data.shopCatalogFromServer(_shopCatalog)
-        :const mega_shop.ShopCatalog(),
+      // Clearly-badged placeholder catalog (docs/23): never fulfilled.
+      catalog:mega_shop.ShopCatalog.placeholder(),
       balanceCoins:s.authenticated?s.coins:0,
       balanceGems:s.authenticated?s.hints:0,
-      secondCurrency:mega_shop.ShopCurrency.hints,
-      coinPacksTitleAr:s.tr('حزم المساعدة','Helper Packs'),
-      gemPacksTitleAr:s.tr('تلميحات ومساعدات','Hints & Helpers'),
-      walletHistory:server_data.walletHistoryFromServer(_shopCatalog),
-      onPurchasePack:(pack)=>_buyOffer(pack.id),
-      onPurchaseBundle:(bundle)=>_buyOffer(bundle.id),
-      onPurchaseLimitedOffer:(offer)=>_buyOffer(offer.id),
-      onClaimPiggyBank:()=>_serverMutate('monetization/piggy/break'),
-      onPurchaseRemoveAds:()=>_buyOffer('remove_ads'),
+      onPurchasePack:(_)=>placeholderNotice(),
+      onPurchaseBundle:(_)=>placeholderNotice(),
+      onPurchaseLimitedOffer:(_)=>placeholderNotice(),
+      onClaimPiggyBank:() async { placeholderNotice(); return false; },
+      onPurchaseRemoveAds:placeholderNotice,
       onOpenWheel:()=>unawaited(_navigate(43)),
       onOpenMissions:()=>unawaited(_navigate(8)),
       reduceMotion:s.reduceMotion);
   }
 
+  mega_social.RetentionSocialApi get _retentionSocial=>
+    mega_social.RetentionSocialApi(s.api);
+
+  Future<void> _loadSocial({bool force=false})async{
+    if(_socialLoading)return;
+    if(!s.authenticated||s.offline){
+      if(mounted)setState(()=>_socialError=s.tr(
+        'سجّل الدخول واتصل بالإنترنت لعرض المجتمع.',
+        'Sign in and connect to view the community.'));
+      return;
+    }
+    if(!force&&_socialFriends!=null&&_socialBearer==s.api.token)return;
+    _socialLoading=true;
+    if(mounted)setState(()=>_socialError=null);
+    final bearer=s.api.token;
+    try{
+      final api=_retentionSocial;
+      final results=await Future.wait(
+        [api.friendsLeaderboard(),api.gifts(),api.club(),api.league()]);
+      if(!mounted||s.api.token!=bearer)return;
+      final league=mega_social.leagueFromJson(results[3]);
+      setState((){
+        _socialBearer=bearer;
+        _socialFriends=arr(results[0]['rows']).map(obj)
+          .where((r)=>r['is_me']!=true)
+          .map((r)=>mega_social.SocialFriend(
+            id:'${r['player_id']}',name:'${r['name']??''}',
+            level:number(r['level'])>0?number(r['level']):1,
+            isOnline:r['online']==true)).toList();
+        _socialGifts=mega_social.giftsFromJson(results[1]);
+        _socialClub=mega_social.clubFromJson(results[2]);
+        _socialLeague=league.entries;
+        _socialLeagueConfig=league.config;
+      });
+    }catch(e){
+      if(mounted&&s.api.token==bearer)
+        setState(()=>_socialError=_errorText(e));
+    }finally{_socialLoading=false;}
+  }
+
+  Future<void> _loadEvents({bool force=false})async{
+    if(_eventsLoading)return;
+    if(!s.authenticated||s.offline){
+      if(mounted)setState(()=>_eventsError=s.tr(
+        'سجّل الدخول واتصل بالإنترنت لعرض الفعاليات.',
+        'Sign in and connect to view events.'));
+      return;
+    }
+    if(!force&&_megaEventRows!=null&&_eventsBearer==s.api.token)return;
+    _eventsLoading=true;
+    if(mounted)setState(()=>_eventsError=null);
+    final bearer=s.api.token;
+    try{
+      final data=await _retentionSocial.events();
+      if(!mounted||s.api.token!=bearer)return;
+      setState((){_eventsBearer=bearer;
+        _megaEventRows=mega_social.eventsFromJson(data);});
+    }catch(e){
+      if(mounted&&s.api.token==bearer)
+        setState(()=>_eventsError=_errorText(e));
+    }finally{_eventsLoading=false;}
+  }
+
+  Widget _megaLoading(String ar,String en)=>Center(child:Column(
+    mainAxisSize:MainAxisSize.min,children:[
+      const CircularProgressIndicator(),
+      const SizedBox(height:12),Text(s.tr(ar,en))]));
+
   Widget _megaSocial(){
-    _kickHomeQuery('social-summary','social/summary');
-    final data=server_data.socialFromServer(
-      _socialData,number(s.player['id']));
+    if(_socialBearer!=s.api.token){_socialFriends=null;_socialError=null;}
+    if(_socialFriends==null&&!_socialLoading&&_socialError==null)
+      unawaited(Future.microtask(_loadSocial));
+    if(_socialFriends==null){
+      if(_socialError!=null)return Center(child:PQEmpty(
+        text:_socialError!,retry:()=>unawaited(_loadSocial(force:true))));
+      return _megaLoading('جارٍ تحميل المجتمع…','Loading community…');
+    }
     return mega_social.SocialHubScreen(
-      friends:data.friends,
-      gifts:data.gifts,
-      challenges:data.challenges,
-      // No club system on the server yet: honest empty state.
-      club:null,
-      leagueEntries:data.leagueEntries,
-      leagueConfig:data.leagueConfig,
+      // Real server rows (docs/33); empty lists are the server's answer,
+      // shown with the hub's friendly empty states — no fake rows.
+      friends:_socialFriends!,gifts:_socialGifts,club:_socialClub,
+      leagueEntries:_socialLeague,leagueConfig:_socialLeagueConfig,
       quality:_life,
       callbacks:mega_social.SocialCallbacks(
-        onSendGift:(friend)=>_serverMutate('social/gifts',
-          {'recipient_id':int.tryParse(friend.id)??0}),
-        onClaimGift:(gift)=>_serverMutate('social/gifts/${gift.id}/claim'),
-        onAcceptChallenge:(challenge)=>_serverMutate(
-          'social/challenges/${challenge.id}/accept'),
-        onDeclineChallenge:(challenge)=>_serverMutate(
-          'social/challenges/${challenge.id}/decline'),
-        onChallengeFriend:(_)=>unawaited(_navigate(42)),
+        onSendGift:(friend)async{
+          final id=int.tryParse(friend.id); if(id==null)return false;
+          try{await _retentionSocial.sendGift(id);
+            await _loadSocial(force:true); return true;}
+          catch(e){if(mounted)_notice(_errorText(e)); return false;}
+        },
+        onClaimGift:(gift)async{
+          try{await _retentionSocial.claimGift(gift.id);
+            await _loadSocial(force:true); return true;}
+          catch(e){if(mounted)_notice(_errorText(e)); return false;}
+        },
+        // Invite/challenge creation lives in the existing Friends Arena.
         onInviteFriend:()=>unawaited(_navigate(42)),
-        onRefresh:() async {
-          _queries.remove('social-summary');
-          _kickHomeQuery('social-summary','social/summary');
-        }),
+        onChallengeFriend:(_)=>unawaited(_navigate(42)),
+        onRefresh:()=>_loadSocial(force:true)),
       onBack:()=>Navigator.maybePop(context));
   }
 
   Widget _megaEvents(){
-    _kickHomeQuery('events-data','events');
-    final season=server_data.seasonFromServer(_eventsData);
-    return Column(children:[
-      Expanded(child:mega_events.EventCalendarScreen(
-        events:server_data.eventsFromServer(_eventsData),
-        today:DateTime.now(),
-        onEventTap:(event){
-          if(event.kind==mega_events.GameEventKind.season&&season!=null)
-            unawaited(Navigator.push(context,MaterialPageRoute(
-              builder:(_)=>_seasonPassPage(season))));
-          else if(event.id.startsWith('weekend-'))
-            unawaited(_serverMutate('events/weekend/claim'));
-          else if(event.kind==mega_events.GameEventKind.daily)
-            unawaited(_navigate(44));
-        },
-        onBack:()=>Navigator.maybePop(context))),
-      if(season!=null)Padding(
-        padding:const EdgeInsets.fromLTRB(16,0,16,12),
-        child:SizedBox(width:double.infinity,child:FilledButton.icon(
-          key:const ValueKey('events-open-season'),
-          onPressed:()=>unawaited(Navigator.push(context,
-            MaterialPageRoute(builder:(_)=>_seasonPassPage(season)))),
-          icon:const Icon(Icons.workspace_premium_rounded),
-          label:Text(s.tr('تذكرة الموسم','Season Pass'))))),
-    ]);
-  }
-  Widget _seasonPassPage(mega_events.SeasonPassState season)=>
-    mega_events.SeasonPassScreen(
-      state:season,
-      now:DateTime.now(),
-      onClaim:(tier,premium)=>unawaited(() async {
-        if(await _serverMutate('events/season/claim',
-            {'tier':tier.tier,'premium':premium})&&mounted)
-          Navigator.maybePop(context);
-      }()),
-      onUnlockPremium:season.premiumOwned?null:()=>unawaited(() async {
-        if(await _serverMutate('events/season/premium')&&mounted)
-          Navigator.maybePop(context);
-      }()),
-      onBack:()=>Navigator.maybePop(context));
-
-  /// Retention hub (screen 52): server state, taps route to owners.
-  Widget _retentionHub(){
-    _kickHomeQuery('retention-data','retention');
-    return server_data.RetentionScreen(
-      data:server_data.RetentionData.fromJson(_retentionData),
-      loading:_retentionData.isEmpty&&s.authenticated&&!s.offline,
-      onDailyReward:()=>unawaited(_navigate(33)),
-      onWheel:()=>unawaited(_navigate(43)),
-      onMissions:()=>unawaited(_navigate(8)),
-      onDailyChallenge:()=>unawaited(_navigate(44)),
-      onAchievements:()=>unawaited(_navigate(46)),
-      onEvents:()=>unawaited(_navigate(49)),
-      onWeekendClaim:()=>unawaited(_serverMutate('events/weekend/claim')),
+    if(_eventsBearer!=s.api.token){_megaEventRows=null;_eventsError=null;}
+    if(_megaEventRows==null&&!_eventsLoading&&_eventsError==null)
+      unawaited(Future.microtask(_loadEvents));
+    if(_megaEventRows==null){
+      if(_eventsError!=null)return Center(child:PQEmpty(
+        text:_eventsError!,retry:()=>unawaited(_loadEvents(force:true))));
+      return _megaLoading('جارٍ تحميل الفعاليات…','Loading events…');
+    }
+    return mega_events.EventCalendarScreen(
+      // Server schedule (docs/33 GET events); empty = no events scheduled.
+      events:_megaEventRows!,
+      today:DateTime.now(),
       onBack:()=>Navigator.maybePop(context));
   }
 
@@ -1292,11 +1285,6 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
         if(key=='variety-home')_varietyState=data;
         if(key=='monetization-home'){_monetizationState=data;
           PuzzleAdPolicy.instance.applyMonetizationState(data);}
-        if(key=='shop-catalog')_shopCatalog=data;
-        if(key=='achievements-data')_achievementsData=data;
-        if(key=='events-data')_eventsData=data;
-        if(key=='social-summary')_socialData=data;
-        if(key=='retention-data')_retentionData=data;
       });
     },onError:(Object _) {}));
   }
@@ -1319,8 +1307,6 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
     child:ListView(scrollDirection:Axis.horizontal,
       padding:const EdgeInsets.symmetric(horizontal:12,vertical:4),
       children:[
-        _megaEntry(Icons.card_giftcard_rounded,
-          s.tr('مركز المكافآت','Rewards Hub'),()=>_navigate(52)),
         _megaEntry(Icons.map_rounded,s.tr('خريطة الرحلة','Journey Map'),
           ()=>_navigate(45,{'world':activeWorld})),
         _megaEntry(Icons.badge_rounded,s.tr('ملفي','My Profile'),()=>_navigate(46)),
@@ -1348,7 +1334,6 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
     _kickHomeQuery('missions','missions');
     _kickHomeQuery('variety-home','variety/state');
     _kickHomeQuery('monetization-home','monetization/state');
-    _kickHomeQuery('events-data','events');
     final future=s.authenticated&&!s.offline
       ?_queries.putIfAbsent('collections',()=>s.fetch('collections','collections'))
       :null;
@@ -1426,17 +1411,7 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
             missionsClaimable:missions
               .where((m)=>m['eligible']==true && m['claimed']!=true).length,
             streakDays:number(wheel['streak_days'])),
-          // Live server event banner (docs/33); null until loaded.
-          event:(){
-            final live=server_data.eventsFromServer(_eventsData)
-              .where((e)=>e.isLiveAt(DateTime.now())&&
-                e.kind!=mega_events.GameEventKind.daily).toList();
-            if(live.isEmpty)return null;
-            final e=live.first;
-            return mega_home.MegaHomeEvent(title:e.titleAr,
-              subtitle:e.rewardLabelAr.isEmpty?e.subtitleAr:e.rewardLabelAr);
-          }(),
-          onEventTap:()=>unawaited(_navigate(49)),
+          event:null,
           loading:snapshot.connectionState==ConnectionState.waiting &&
             data.isEmpty,
           reduceMotion:s.reduceMotion,
@@ -2409,7 +2384,8 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
   final Map<String,Future<Map<String,dynamic>>> _queries={};
   // Never present missing server-owned reward data as an empty success.
   Widget _unavailableRewardData(String path,{bool needsAccount=false}) =>
-    Center(child:Padding(padding:const EdgeInsets.all(24),child:Column(
+    Center(child:SingleChildScrollView(padding:const EdgeInsets.all(24),
+      child:Column(
       mainAxisSize:MainAxisSize.min,children:[
       Icon(needsAccount?Icons.account_circle_outlined:Icons.wifi_off_rounded,
         color:PQColors.gold,size:48),
@@ -2938,10 +2914,6 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
       case 'full_image': return s.tr('عرض الصورة الكاملة','Full image preview');
       case 'starter_pack': return s.tr('حزمة البداية','Starter pack');
       case 'remove_ads': return s.tr('إزالة الإعلانات','Remove ads');
-      case 'cosmetic_village_lanterns': return s.tr('فوانيس القرية الذهبية','Golden Village Lanterns');
-      case 'cosmetic_profile_frame': return s.tr('إطار الملف الملكي','Royal Profile Frame');
-      case 'cosmetic_golden_tray': return s.tr('صينية القطع الذهبية','Golden Piece Tray');
-      case 'cosmetic_nile_festival': return s.tr('زينة مهرجان النيل','Nile Festival Decor');
       default: return id.replaceAll('_',' ');
     }
   }
@@ -3008,9 +2980,8 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
               Text('${number(offer['price_coins'])} 🪙',
                 textDirection:TextDirection.ltr),
               SizedBox(width:double.infinity,child:FilledButton(
-                onPressed:offer['owned']==true?null:()=>_confirmPurchase(offer),
-                child:Text(offer['owned']==true
-                  ?s.tr('مملوك','Owned'):s.tr('شراء','Buy'),maxLines:1))),
+                onPressed:()=>_confirmPurchase(offer),
+                child:Text(s.tr('شراء','Buy'),maxLines:1))),
             ],
           ));
         }),

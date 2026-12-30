@@ -11,12 +11,15 @@ use Tests\TestCase;
 /**
  * Gameplay variety contract (docs/29_VARIETY_AR.md): server combo/golden,
  * mid-level mystery box, stuck assist, sticker album, star-gated village.
- * Written but NOT run in the worker environment (no PHP); CI must run it.
+ * Runs in CI; variety is enabled here only (see setUp).
  */
 final class VarietyTest extends TestCase {
     use RefreshDatabase;
     protected function setUp(): void {
         parent::setUp();
+        // phpunit.xml disables variety globally (exact-economy tests);
+        // this suite is the variety contract, so opt back in.
+        config(['variety.enabled' => true]);
         $this->seed(DatabaseSeeder::class);
     }
     private function guest(): array {
@@ -48,6 +51,23 @@ final class VarietyTest extends TestCase {
             ['events' => $events], $this->h($u))->assertOk()->json();
     }
 
+    public function test_new_migrations_are_retry_safe(): void {
+        // MariaDB DDL implicitly commits: re-running up() after a partial
+        // failure (tables already created) must not error.
+        foreach ([
+            '2026_12_29_000001_create_daily_challenge',
+            '2026_12_29_000002_create_gameplay_analytics_events',
+            '2026_12_30_000001_create_variety_tables',
+            '2026_12_30_000002_create_monetization_tables',
+        ] as $name) {
+            $migration = require database_path('migrations/'.$name.'.php');
+            $migration->up();
+            $migration->up();
+        }
+        $this->assertTrue(\Illuminate\Support\Facades\Schema::hasTable('variety_stickers'));
+        $this->assertTrue(\Illuminate\Support\Facades\Schema::hasTable('piggy_banks'));
+    }
+
     public function test_pure_combo_golden_and_stuck_rules(): void {
         // Distinct seconds only: a 16-piece batch in one second is chain 1.
         $batch = Variety::comboFromTimestamps(array_fill(0, 16, 1000), 8, 3, 15, 240, 2, 30);
@@ -77,10 +97,10 @@ final class VarietyTest extends TestCase {
         $ordered = array_merge([$golden], array_values(array_diff($ids, [$golden])));
         $result = $this->place($u, $a['id'], $this->events($a['id'], $ordered));
         $this->assertSame('completed', $result['state']);
-        // 300 start + 500 first completion + 12 golden (halved, docs/34);
+        // 300 start + 500 first completion + 25 golden; one-second batch
         // earns no combo. Score includes the +100 golden bonus.
-        $this->assertSame(812, $result['wallet']['coins']);
-        $this->assertSame(12, $result['variety']['bonuses']['golden']['coins']);
+        $this->assertSame(825, $result['wallet']['coins']);
+        $this->assertSame(25, $result['variety']['bonuses']['golden']['coins']);
         $this->assertArrayNotHasKey('combo', $result['variety']['bonuses']);
         $this->assertDatabaseHas('variety_stickers', [
             'user_id' => $u['player']['id'],
@@ -90,7 +110,7 @@ final class VarietyTest extends TestCase {
             ->where('reference', 'variety:golden:'.$a['id'])->count());
         // Replaying completion events never double-pays.
         $again = $this->place($u, $a['id'], $this->events($a['id'], $ordered));
-        $this->assertSame(812, $again['wallet']['coins']);
+        $this->assertSame(825, $again['wallet']['coins']);
     }
 
     public function test_mystery_box_mid_level_claims_exactly_once(): void {

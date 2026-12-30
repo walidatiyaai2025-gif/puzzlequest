@@ -94,8 +94,16 @@ class _AnimatedLogoIntroState extends State<AnimatedLogoIntro>
   void _finish() {
     if (_finishing || _done || !mounted) return;
     _timeout?.cancel();
-    setState(() => _finishing = true);
     final fade = _noMotion ? Duration.zero : widget.fadeDuration;
+    if (fade == Duration.zero) {
+      setState(() {
+        _finishing = true;
+        _done = true;
+      });
+      widget.onFinished?.call();
+      return;
+    }
+    setState(() => _finishing = true);
     _fadeTimer = Timer(fade, () {
       if (!mounted) return;
       setState(() => _done = true);
@@ -133,7 +141,12 @@ class _AnimatedLogoIntroState extends State<AnimatedLogoIntro>
                 final t = _noMotion ? 1.0 : _assemble.value;
                 final titleT =
                     Curves.easeOut.transform(((t - 0.45) / 0.35).clamp(0.0, 1.0));
-                return Column(
+                // Scale down instead of overflowing when the splash
+                // panel is shorter than mark + title.
+                return FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Column(
+                  mainAxisSize: MainAxisSize.min,
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
                     ExcludeSemantics(
@@ -174,6 +187,7 @@ class _AnimatedLogoIntroState extends State<AnimatedLogoIntro>
                       ),
                     ),
                   ],
+                  ),
                 );
               },
             ),

@@ -66,7 +66,8 @@ class PqScreenStateView extends StatelessWidget {
         key: ValueKey('pq-state-${screen.name}-${state.name}'),
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 360),
-          child: Padding(
+          // Scrollable: skeleton + copy can exceed short viewports.
+          child: SingleChildScrollView(
             padding: const EdgeInsets.all(PQSpace.x5),
             child: Column(
               mainAxisSize: MainAxisSize.min,

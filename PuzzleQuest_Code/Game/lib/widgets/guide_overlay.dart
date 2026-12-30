@@ -563,8 +563,9 @@ class _GuideOverlayState extends State<GuideOverlay> {
                               ),
                             ],
                           ),
-                          Row(
-                            mainAxisSize: MainAxisSize.min,
+                          // Wrap, not Row: long Arabic action + hide
+                          // labels overflow the 360px bubble in a Row.
+                          Wrap(
                             children: [
                               if (actionLabel != null && tip.onAction != null)
                                 TextButton(

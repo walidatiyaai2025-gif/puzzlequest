@@ -241,6 +241,8 @@ final class Monetization {
     }
 
     // ---- Rewarded caps -----------------------------------------------------
+    /** Types exempt from caps/cooldown: own server targets (35 / <=16). */
+    public const CAP_EXEMPT_TYPES = ['offline_download', 'skip_level'];
     /**
      * Frequency cap + cooldown gate, checked before a rewarded request is
      * created. Counts granted and still-live pending requests (UTC day),
@@ -249,12 +251,21 @@ final class Monetization {
      */
     public function assertRewardedAllowed(int $uid, string $type): void {
         if (!$this->enabled()) return;
+        // Progression-gated rewarded types have their own server targets
+        // that exceed the fair-use caps by design (offline download needs
+        // 35 verified ads; skipping a level needs up to 16). Capping or
+        // cooling them down would make those approved mechanics
+        // unreachable, so they are exempt here and excluded from the
+        // counted totals below; every grant still requires Google SSV
+        // and the per-mechanic target checks in Ads/Game.
+        if (in_array($type, self::CAP_EXEMPT_TYPES, true)) return;
         $cfg = $this->config();
         $dailyCap = $this->knob($cfg, 'rewarded.daily_cap', 30, 0, 1000);
         $perTypeCap = $this->knob($cfg, 'rewarded.per_type_daily_cap', 12, 0, 1000);
         $cooldown = $this->knob($cfg, 'rewarded.cooldown_seconds', 20, 0, 3600);
         $today = now('UTC')->startOfDay();
         $counted = fn () => DB::table('reward_requests')->where('user_id', $uid)
+            ->whereNotIn('type', self::CAP_EXEMPT_TYPES)
             ->where('created_at', '>=', $today)
             ->where(fn ($q) => $q->where('state', 'granted')
                 ->orWhere(fn ($p) => $p->where('state', 'pending')
@@ -280,6 +291,7 @@ final class Monetization {
         $cfg = $this->config();
         $today = now('UTC')->startOfDay();
         $used = DB::table('reward_requests')->where('user_id', $uid)
+            ->whereNotIn('type', self::CAP_EXEMPT_TYPES)
             ->where('created_at', '>=', $today)
             ->where(fn ($q) => $q->where('state', 'granted')
                 ->orWhere(fn ($p) => $p->where('state', 'pending')

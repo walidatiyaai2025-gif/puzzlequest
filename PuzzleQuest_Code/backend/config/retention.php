@@ -1,108 +1,84 @@
 <?php
 /*
- * Retention loops (wave 4) — owner-tunable economy knobs + kill switches.
- *
- * Server-authoritative like the wheel / daily challenge: the app never
- * sends a streak, an absence length, league points, season XP or a prize.
- * Every reward below is credited through the wallet with an idempotent
- * reference, so a retried request can never pay twice.
- *
- * Kill switches: each feature can be stopped without a deploy either by
- * env (RETENTION_*_ENABLED=false) or at runtime through the existing
- * settings table (keys `retention.enabled`, `retention.streak.enabled`,
- * `retention.comeback.enabled`, `retention.league.enabled`,
- * `retention.season.enabled`, `retention.events.enabled`,
- * `retention.events.double_coins_weekend.enabled`,
- * `retention.events.puzzle_rush.enabled`). A boolean settings value wins
- * over config/env. Turning a switch off blocks new grants/claims; it
- * never revokes anything already credited.
+ * Retention + social-hub knobs (server-authoritative, owner-tunable).
+ * No real-money purchases exist, so every price is earned coins and every
+ * grant is free or coin-paid. The client only renders this state; streak
+ * days, league points, season XP, gift amounts and club progress are all
+ * derived on the server from attempts/friendships it already owns.
  */
 return [
     'enabled' => env('RETENTION_ENABLED', true),
 
+    // Daily streak: a freeze is bought ahead and spent to cover exactly
+    // one missed day (yesterday); a repair fills yesterday afterwards at
+    // a higher coin price inside a short honest window.
     'streak' => [
-        'enabled' => env('RETENTION_STREAK_ENABLED', true),
-        // Free freezes granted once per ISO week (UTC), up to the cap.
-        'freeze_grant_per_week' => 1,
-        'freeze_cap' => 3,
-        // Extra freeze purchasable with coins (server-priced).
-        'freeze_cost_coins' => 150,
-        // Repair a broken streak: pay coins to fill the missed days.
-        'repair_cost_coins' => 200,
-        'repair_max_gap_days' => 3,
-        'repair_min_streak_days' => 2,
+        'freeze_price_coins' => 150,
+        'max_freezes' => 3,
+        'repair_price_coins' => 300,
+        'repair_window_hours' => 48, // from the end of the missed day
     ],
 
-    'comeback' => [
-        'enabled' => env('RETENTION_COMEBACK_ENABLED', true),
-        // Absence tiers: full UTC days away => one-time welcome-back pack.
-        // The highest tier reached is granted, once per absence episode.
-        'tiers' => [
-            3 => ['coins' => 200, 'hints' => 1],
-            7 => ['coins' => 500, 'hints' => 2],
-            14 => ['coins' => 1000, 'hints' => 3, 'shuffle_uses' => 1],
-        ],
-    ],
-
+    // Weekly league: points are the player's best verified score per
+    // level this UTC week (same source as leaderboard/weekly). Cohorts
+    // are players in the same tier; settlement runs lazily on first read
+    // of a new week and pays the promotion reward exactly once.
     'league' => [
-        'enabled' => env('RETENTION_LEAGUE_ENABLED', true),
-        // Weekly divisions, lowest first. `reward_coins` is paid at
-        // settlement to every member who scored points that week.
-        'divisions' => [
-            ['key' => 'bronze', 'name_ar' => 'البرونزي', 'name_en' => 'Bronze', 'reward_coins' => 50],
-            ['key' => 'silver', 'name_ar' => 'الفضي', 'name_en' => 'Silver', 'reward_coins' => 100],
-            ['key' => 'gold', 'name_ar' => 'الذهبي', 'name_en' => 'Gold', 'reward_coins' => 200],
-            ['key' => 'platinum', 'name_ar' => 'البلاتيني', 'name_en' => 'Platinum', 'reward_coins' => 350],
-            ['key' => 'diamond', 'name_ar' => 'الماسي', 'name_en' => 'Diamond', 'reward_coins' => 500],
+        'tiers' => [
+            ['id' => 'bronze', 'name_ar' => 'الدوري البرونزي', 'name_en' => 'Bronze League'],
+            ['id' => 'silver', 'name_ar' => 'الدوري الفضي', 'name_en' => 'Silver League'],
+            ['id' => 'gold', 'name_ar' => 'الدوري الذهبي', 'name_en' => 'Gold League'],
+            ['id' => 'diamond', 'name_ar' => 'الدوري الماسي', 'name_en' => 'Diamond League'],
+            ['id' => 'legend', 'name_ar' => 'دوري الأساطير', 'name_en' => 'Legend League'],
         ],
-        'cohort_size' => 30,
-        'promote_top' => 5,
-        'relegate_bottom' => 5,
-        // Points per completed attempt: rating * star + completion.
-        'points_per_star' => 10,
-        'points_per_completion' => 5,
+        'group_size' => 30,
+        'promotion_count' => 5,
+        'demotion_count' => 5,
+        'promotion_reward_coins' => 200,
+        'top_reward_coins' => 500, // rank 1 instead of the promotion reward
     ],
 
+    // Season pass: fixed-length seasons from a fixed epoch so every
+    // player shares one calendar. XP is derived from completed attempts
+    // inside the season (score/10 + stars*10); premium is a coin price,
+    // never a store price, and only ever unlocks the premium track.
     'season' => [
-        'enabled' => env('RETENTION_SEASON_ENABLED', true),
-        // Free track only. XP is derived server-side from completed
-        // attempts inside the window: rating * xp_per_star + xp_per_completion.
-        'id' => 'nile_season_1',
-        'name_ar' => 'موسم النيل الأول',
-        'name_en' => 'First Nile Season',
-        'starts_at' => '2026-12-28T00:00:00Z',
-        'ends_at' => '2027-01-25T00:00:00Z',
-        'xp_per_star' => 10,
-        'xp_per_completion' => 5,
-        // level => [cumulative XP required, free-track reward]
-        'levels' => [
-            1 => ['xp' => 0, 'reward' => ['coins' => 50]],
-            2 => ['xp' => 50, 'reward' => ['coins' => 75, 'hints' => 1]],
-            3 => ['xp' => 120, 'reward' => ['coins' => 100]],
-            4 => ['xp' => 220, 'reward' => ['coins' => 125, 'shuffle_uses' => 1]],
-            5 => ['xp' => 350, 'reward' => ['coins' => 150, 'hints' => 1]],
-            6 => ['xp' => 520, 'reward' => ['coins' => 200]],
-            7 => ['xp' => 730, 'reward' => ['coins' => 250, 'full_image_uses' => 1]],
-            8 => ['xp' => 990, 'reward' => ['coins' => 300, 'hints' => 2]],
-            9 => ['xp' => 1300, 'reward' => ['coins' => 400, 'shuffle_uses' => 1]],
-            10 => ['xp' => 1680, 'reward' => ['coins' => 600, 'hints' => 3]],
+        'epoch' => '2026-01-05', // a Monday, UTC
+        'length_days' => 28,
+        'premium_price_coins' => 2000,
+        'tiers' => [
+            ['xp' => 100,  'free' => ['coins' => 50],   'premium' => ['coins' => 150]],
+            ['xp' => 250,  'free' => ['hints' => 1],    'premium' => ['coins' => 200]],
+            ['xp' => 450,  'free' => ['coins' => 100],  'premium' => ['hints' => 2]],
+            ['xp' => 700,  'free' => ['coins' => 150],  'premium' => ['coins' => 300]],
+            ['xp' => 1000, 'free' => ['hints' => 2],    'premium' => ['coins' => 400]],
+            ['xp' => 1400, 'free' => ['coins' => 200],  'premium' => ['hints' => 3]],
+            ['xp' => 1900, 'free' => ['coins' => 250],  'premium' => ['coins' => 500]],
+            ['xp' => 2500, 'free' => ['hints' => 3],    'premium' => ['coins' => 650]],
+            ['xp' => 3200, 'free' => ['coins' => 400],  'premium' => ['hints' => 5]],
+            ['xp' => 4000, 'free' => ['coins' => 600],  'premium' => ['coins' => 1000]],
         ],
     ],
 
-    'events' => [
-        'enabled' => env('RETENTION_EVENTS_ENABLED', true),
-        'double_coins_weekend' => [
-            'enabled' => env('RETENTION_DOUBLE_COINS_ENABLED', true),
-            // ISO weekdays (UTC): 5 = Friday, 6 = Saturday.
-            'iso_weekdays' => [5, 6],
-            'multiplier' => 2,
-        ],
-        'puzzle_rush' => [
-            'enabled' => env('RETENTION_PUZZLE_RUSH_ENABLED', true),
-            'duration_minutes' => 15,
-            'max_runs_per_day' => 3,
-            // Completed puzzles inside one run => coins (highest tier met).
-            'tiers' => [2 => 100, 3 => 250, 5 => 500],
-        ],
+    // Friend gifts: a free daily coin gift to a friend, minted by the
+    // server on claim. Cooldown per recipient + a daily send cap bound
+    // the mint; the sender never pays and never chooses the amount.
+    'gifts' => [
+        'coins' => 50,
+        'cooldown_hours' => 24,
+        'expiry_days' => 7,
+        'daily_send_cap' => 20,
+    ],
+
+    // Club lite: one club per player, a shared weekly points goal from
+    // members' verified weekly scores, one reward claim per member-week.
+    'club' => [
+        'capacity' => 30,
+        'weekly_goal_points' => 5000,
+        'goal_reward_coins' => 200,
+    ],
+
+    'share_card' => [
+        'token_days' => 30,
     ],
 ];

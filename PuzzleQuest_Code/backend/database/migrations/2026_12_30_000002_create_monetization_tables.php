@@ -8,10 +8,12 @@ use Illuminate\Support\Facades\Schema;
  * sticky A/B assignments and armed comeback offers. No existing table,
  * wallet or ledger row is altered; dropping these tables rolls the
  * feature back (wallet credits already granted stay, as they should).
+ * up() is retry-safe: MariaDB DDL implicitly commits, so a partial
+ * failure must be resumable by re-running the migration.
  */
 return new class extends Migration {
     public function up(): void {
-        Schema::create('piggy_banks', function (Blueprint $t) {
+        if (!Schema::hasTable('piggy_banks')) Schema::create('piggy_banks', function (Blueprint $t) {
             $t->foreignId('user_id')->primary()->constrained()->cascadeOnDelete();
             $t->unsignedInteger('cycle')->default(1);
             $t->unsignedBigInteger('stored_coins')->default(0);
@@ -21,7 +23,7 @@ return new class extends Migration {
         });
         // One accrual per earning source (first:{level} / repeat:{attempt}):
         // the unique key makes completion retries unable to double-save.
-        Schema::create('piggy_accruals', function (Blueprint $t) {
+        if (!Schema::hasTable('piggy_accruals')) Schema::create('piggy_accruals', function (Blueprint $t) {
             $t->id();
             $t->foreignId('user_id')->constrained()->cascadeOnDelete();
             $t->string('source_reference', 160);
@@ -30,7 +32,7 @@ return new class extends Migration {
             $t->timestamp('created_at');
             $t->unique(['user_id', 'source_reference']);
         });
-        Schema::create('player_entitlements', function (Blueprint $t) {
+        if (!Schema::hasTable('player_entitlements')) Schema::create('player_entitlements', function (Blueprint $t) {
             $t->id();
             $t->foreignId('user_id')->constrained()->cascadeOnDelete();
             $t->string('entitlement', 64);
@@ -38,7 +40,7 @@ return new class extends Migration {
             $t->timestamp('granted_at');
             $t->unique(['user_id', 'entitlement']);
         });
-        Schema::create('offer_assignments', function (Blueprint $t) {
+        if (!Schema::hasTable('offer_assignments')) Schema::create('offer_assignments', function (Blueprint $t) {
             $t->id();
             $t->foreignId('user_id')->constrained()->cascadeOnDelete();
             $t->string('experiment', 64);
@@ -49,7 +51,7 @@ return new class extends Migration {
         // One armed comeback per absence episode; episode_reference is the
         // last-activity timestamp that started the absence, so the same
         // absence can never arm or pay twice.
-        Schema::create('comeback_offers', function (Blueprint $t) {
+        if (!Schema::hasTable('comeback_offers')) Schema::create('comeback_offers', function (Blueprint $t) {
             $t->id();
             $t->foreignId('user_id')->constrained()->cascadeOnDelete();
             $t->string('episode_reference', 64);

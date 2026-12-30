@@ -22,19 +22,14 @@ class CurrencyIcon extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final coins = currency == ShopCurrency.coins;
     return Semantics(
       label: currency.pluralAr,
       image: true,
       child: Icon(
-        switch (currency) {
-          ShopCurrency.coins => Icons.monetization_on_rounded,
-          ShopCurrency.gems => Icons.diamond_rounded,
-          ShopCurrency.hints => Icons.lightbulb_rounded,
-        },
+        coins ? Icons.monetization_on_rounded : Icons.diamond_rounded,
         size: size,
-        color: currency == ShopCurrency.coins
-            ? PQColors.gold
-            : const Color(0xFF4DD8E6),
+        color: coins ? PQColors.gold : const Color(0xFF4DD8E6),
       ),
     );
   }
@@ -188,7 +183,8 @@ class _HeroBundleCarouselState extends State<HeroBundleCarousel> {
     return Column(
       children: [
         SizedBox(
-          height: 212,
+          // Grow with text scaling so 1.3x Arabic never clips (docs/34).
+          height: MediaQuery.textScalerOf(context).scale(212).clamp(212.0, 300.0),
           child: PageView.builder(
             key: const ValueKey('shop-hero-carousel'),
             controller: _controller,
@@ -289,11 +285,14 @@ class _HeroBundleCard extends StatelessWidget {
                 Row(
                   children: [
                     if (bundle.oldPriceLabelAr != null) ...[
-                      Text(bundle.oldPriceLabelAr!,
+                      Flexible(
+                        child: Text(bundle.oldPriceLabelAr!,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                           style: const TextStyle(
                             color: PQColors.muted,
                             decoration: TextDecoration.lineThrough,
-                          )),
+                          ))),
                       const SizedBox(width: 8),
                     ],
                     Flexible(
@@ -494,6 +493,8 @@ class _LimitedOfferCardState extends State<LimitedOfferCard> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(offer.titleAr,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
                         fontWeight: FontWeight.bold,
                         fontSize: 16,
@@ -510,8 +511,11 @@ class _LimitedOfferCardState extends State<LimitedOfferCard> {
                         size: 16,
                         color: urgent ? PQColors.danger : PQColors.gold),
                     const SizedBox(width: 4),
-                    Text(
+                    Flexible(
+                      child: Text(
                       countdownLabelAr(remaining),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       key: ValueKey('shop-countdown-${offer.id}'),
                       style: TextStyle(
                         fontWeight: FontWeight.bold,
@@ -520,6 +524,7 @@ class _LimitedOfferCardState extends State<LimitedOfferCard> {
                             : urgent
                                 ? PQColors.danger
                                 : PQColors.gold,
+                      ),
                       ),
                     ),
                   ],
@@ -666,9 +671,13 @@ class ShopSectionTitle extends StatelessWidget {
             Icon(icon, color: PQColors.gold, size: 22),
             const SizedBox(width: 6),
           ],
-          Text(titleAr,
-              style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                  fontWeight: FontWeight.bold, color: PQColors.white)),
+          Expanded(
+            child: Text(titleAr,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                    fontWeight: FontWeight.bold, color: PQColors.white)),
+          ),
         ],
       ),
     );

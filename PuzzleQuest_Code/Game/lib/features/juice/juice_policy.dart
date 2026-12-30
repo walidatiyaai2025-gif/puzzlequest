@@ -336,7 +336,7 @@ double juiceWrongFlashAlpha(double t, LifeQuality quality) {
   final x = juiceClamp01(t);
   final peak = quality == LifeQuality.still ? 0.18 : 0.32;
   if (x < 0.18) return peak * (x / 0.18);
-  return peak * (1 - (x - 0.18) / 0.82);
+  return (peak * (1 - (x - 0.18) / 0.82)).clamp(0.0, 1.0).toDouble();
 }
 
 // ---------------------------------------------------------------------------

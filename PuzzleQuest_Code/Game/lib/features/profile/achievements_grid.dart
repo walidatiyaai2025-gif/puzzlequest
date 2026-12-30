@@ -274,12 +274,16 @@ class _AchievementCard extends StatelessWidget {
                     Icon(Icons.check_circle_rounded,
                         size: 16, color: ProfilePalette.success),
                     SizedBox(width: 4),
-                    Text(
-                      'تم الاستلام',
-                      style: TextStyle(
-                        color: ProfilePalette.success,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
+                    Flexible(
+                      child: Text(
+                        'تم الاستلام',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: ProfilePalette.success,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                        ),
                       ),
                     ),
                   ],

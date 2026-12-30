@@ -132,8 +132,15 @@ final class Variety {
                 'coins' => (int) $row->coins, 'detail' => Json::read($row->detail)];
         $assistsUsed = (int) DB::table('variety_assists')
             ->where('attempt_id', $a->id)->count();
-        $lastEvent = DB::table('game_events')->where('attempt_id', $a->id)
-            ->max('created_at');
+        // Only query placement history when "stuck" is reachable at all
+        // (playing, pieces remain, elapsed past the stuck window); the
+        // ordinary event-batch view must not gain a game_events query.
+        $stuckWindowMs = $this->knob('stuck_seconds', 45) * 1000;
+        $lastEvent = ($eligible && $a->state === 'playing'
+                && count($placed) < $pieceCount && $elapsedMs >= $stuckWindowMs)
+            ? DB::table('game_events')->where('attempt_id', $a->id)
+                ->max('created_at')
+            : null;
         // Server elapsed at last placement ~= elapsed now minus wall gap.
         $lastPlacementElapsedMs = null;
         if ($lastEvent && $a->state === 'playing')

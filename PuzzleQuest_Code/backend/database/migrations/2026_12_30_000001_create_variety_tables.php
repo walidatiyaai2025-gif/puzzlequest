@@ -9,10 +9,12 @@ use Illuminate\Support\Facades\Schema;
  * grants. No existing table, wallet, progress or published content is
  * altered; dropping these three tables fully rolls the feature back
  * (already-credited wallet ledger rows stay, as with every reward).
+ * up() is retry-safe: MariaDB DDL implicitly commits, so a partial
+ * failure must be resumable by re-running the migration.
  */
 return new class extends Migration {
     public function up(): void {
-        Schema::create('variety_stickers', function (Blueprint $t) {
+        if (!Schema::hasTable('variety_stickers')) Schema::create('variety_stickers', function (Blueprint $t) {
             $t->id();
             $t->foreignId('user_id')->constrained()->cascadeOnDelete();
             $t->string('world_id', 64);
@@ -23,7 +25,7 @@ return new class extends Migration {
             $t->unique(['user_id', 'level_id']);
             $t->index(['user_id', 'world_id']);
         });
-        Schema::create('variety_attempt_bonuses', function (Blueprint $t) {
+        if (!Schema::hasTable('variety_attempt_bonuses')) Schema::create('variety_attempt_bonuses', function (Blueprint $t) {
             $t->id();
             $t->foreignId('user_id')->constrained()->cascadeOnDelete();
             $t->uuid('attempt_id');
@@ -35,7 +37,7 @@ return new class extends Migration {
             $t->unique(['attempt_id', 'kind']);
             $t->index(['user_id', 'created_at']);
         });
-        Schema::create('variety_assists', function (Blueprint $t) {
+        if (!Schema::hasTable('variety_assists')) Schema::create('variety_assists', function (Blueprint $t) {
             $t->id();
             $t->foreignId('user_id')->constrained()->cascadeOnDelete();
             $t->uuid('attempt_id');

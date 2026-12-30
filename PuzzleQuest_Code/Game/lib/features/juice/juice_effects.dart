@@ -48,15 +48,11 @@ class _OneShot extends StatefulWidget {
     required this.duration,
     required this.onComplete,
     required this.builder,
-    this.staticHold = const Duration(milliseconds: 350),
   });
 
   final Duration duration;
   final VoidCallback? onComplete;
   final Widget Function(BuildContext context, double t) builder;
-
-  /// How long the static (reduced-motion) frame stays before removal.
-  final Duration staticHold;
 
   @override
   State<_OneShot> createState() => _OneShotState();
@@ -73,7 +69,7 @@ class _OneShotState extends State<_OneShot>
     super.initState();
     if (widget.duration <= Duration.zero) {
       // Reduced motion / off: one static frame, no ticker, then remove.
-      _holdTimer = Timer(widget.staticHold, _finish);
+      _holdTimer = Timer(const Duration(milliseconds: 350), _finish);
     } else {
       _controller = AnimationController(vsync: this, duration: widget.duration)
         ..addStatusListener((status) {

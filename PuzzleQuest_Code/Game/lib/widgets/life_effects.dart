@@ -381,6 +381,12 @@ class _VillageAliveOverlayState extends State<VillageAliveOverlay>
   }
 
   @override
+  void initState() {
+    super.initState();
+    _syncClock();
+  }
+
+  @override
   void didUpdateWidget(covariant VillageAliveOverlay oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.quality != widget.quality) _syncClock();

@@ -227,6 +227,9 @@ void main() {
     await tester.pumpWidget(MaterialApp(
       theme: puzzleTheme(true),
       home: OnboardingScreen(
+        // Fresh state per pump: re-pumping the same type in one test
+        // would otherwise retain the previous tutorial's step.
+        key: UniqueKey(),
         initialProgress: initial,
         store: store,
         arabic: true,

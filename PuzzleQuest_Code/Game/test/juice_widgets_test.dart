@@ -208,7 +208,11 @@ void main() {
         limitMs: 120000,
         quality: LifeQuality.full,
       ))));
-      expect(find.byType(CustomPaint), findsNothing);
+      expect(
+          find.descendant(
+              of: find.byType(TimerTensionVignette),
+              matching: find.byType(CustomPaint)),
+          findsNothing);
 
       await tester.pumpWidget(_host(_board(const TimerTensionVignette(
         remainingMs: 20000,
@@ -216,14 +220,22 @@ void main() {
         quality: LifeQuality.full,
       ))));
       await tester.pump(const Duration(milliseconds: 200));
-      expect(find.byType(CustomPaint), findsOneWidget);
+      expect(
+          find.descendant(
+              of: find.byType(TimerTensionVignette),
+              matching: find.byType(CustomPaint)),
+          findsOneWidget);
 
       await tester.pumpWidget(_host(_board(const TimerTensionVignette(
         remainingMs: 20000,
         limitMs: 120000,
         quality: LifeQuality.off,
       ))));
-      expect(find.byType(CustomPaint), findsNothing);
+      expect(
+          find.descendant(
+              of: find.byType(TimerTensionVignette),
+              matching: find.byType(CustomPaint)),
+          findsNothing);
     });
 
     testWidgets('golden glow wraps child; off leaves child plain',
@@ -265,14 +277,22 @@ void main() {
         streak: 2,
         quality: LifeQuality.full,
       )));
-      expect(find.byType(CustomPaint), findsNothing);
+      expect(
+          find.descendant(
+              of: find.byType(StreakFlame),
+              matching: find.byType(CustomPaint)),
+          findsNothing);
 
       await tester.pumpWidget(_host(const StreakFlame(
         streak: 9,
         quality: LifeQuality.full,
       )));
       await tester.pump(const Duration(milliseconds: 200));
-      expect(find.byType(CustomPaint), findsOneWidget);
+      expect(
+          find.descendant(
+              of: find.byType(StreakFlame),
+              matching: find.byType(CustomPaint)),
+          findsOneWidget);
       expect(find.text('9'), findsOneWidget);
     });
 

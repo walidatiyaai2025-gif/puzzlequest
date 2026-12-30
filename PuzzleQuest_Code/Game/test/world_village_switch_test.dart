@@ -10,7 +10,6 @@ import 'package:puzzlequest_game/core/models.dart';
 import 'package:puzzlequest_game/core/theme.dart';
 import 'package:puzzlequest_game/screens/screens.dart';
 import 'package:puzzlequest_game/widgets/published_village_scene.dart';
-import 'package:puzzlequest_game/widgets/home_action_buttons.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -106,18 +105,17 @@ void main() {
     await tester.pumpWidget(MaterialApp(theme:puzzleTheme(true),
       home:ScreenPage(session:s,id:2)));
     await tester.pump();
-    final widget=tester.widget<PublishedVillageScene>(
-      find.byType(PublishedVillageScene));
-    expect(widget.scene['id'],'snow-scene');
-    expect(widget.scenes.map((e)=>e['id']),equals(['snow-scene']));
-    expect(widget.showSceneSelector,isFalse);
+    // Mega home (docs/19) replaced the panorama village scene: the
+    // selected world is the carousel card, scoped to Snow Land only.
+    expect(find.byKey(const ValueKey('mega-home-carousel')),findsOneWidget);
+    expect(find.byKey(const ValueKey('mega-home-world-snow_land')),
+        findsOneWidget);
+    expect(find.text('أرض الثلج'),findsWidgets);
+    expect(s.villagesForWorld('snow_land').map((v)=>v['id']),
+        equals(['snow-scene']));
     expect(find.byType(DropdownButton<String>),findsNothing);
-    expect(find.text('أرض الثلج'),findsOneWidget);
-    expect(find.byKey(const ValueKey('home-world-carousel')),findsOneWidget);
-    expect(find.byKey(const ValueKey('home-world-progress-percent')),findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
-
   testWidgets('Swiping home changes the picture and selected published world',
       (tester) async {
     SharedPreferences.setMockInitialValues({});
@@ -127,16 +125,17 @@ void main() {
       home:ScreenPage(session:s,id:2)));
     await tester.pump();
     expect(s.selectedWorldId,'green_valley');
-    expect(find.text('Green Valley'),findsOneWidget);
-    await tester.fling(find.byKey(const ValueKey('home-world-carousel')),
+    expect(find.byKey(const ValueKey('mega-home-world-green_valley')),
+        findsOneWidget);
+    await tester.fling(find.byKey(const ValueKey('mega-home-carousel')),
       const Offset(-650,0),1500);
     await tester.pump(const Duration(milliseconds:500));
     await tester.pump();
     expect(s.selectedWorldId,'snow_land');
-    expect(find.text('Snow Land'),findsOneWidget);
+    expect(find.byKey(const ValueKey('mega-home-world-snow_land')),
+        findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
-
   testWidgets('home Play opens current world stage grid, not Worlds hub',
       (tester) async {
     SharedPreferences.setMockInitialValues({});
@@ -146,8 +145,10 @@ void main() {
     await tester.pumpWidget(MaterialApp(theme:puzzleTheme(false),
       home:ScreenPage(session:s,id:2)));
     await tester.pump();
-    final play=find.byWidgetPredicate((widget)=>
-      widget is HomePlayButton && widget.label=='Play');
+    final play=find.byKey(const ValueKey('mega-home-quick-play'));
+    await tester.scrollUntilVisible(play,200,
+        scrollable:find.byType(Scrollable).first);
+    await tester.pump();
     expect(play,findsOneWidget);
     await tester.tap(play);
     await tester.pump();
@@ -158,7 +159,6 @@ void main() {
     expect(pages.singleWhere((page)=>page.id==4).extra['world'],'snow_land');
     await tester.pumpWidget(const SizedBox.shrink());
   });
-
   testWidgets('tapping a published world picture opens that world stages',
       (tester) async {
     SharedPreferences.setMockInitialValues({});
@@ -167,18 +167,16 @@ void main() {
     await tester.pumpWidget(MaterialApp(theme:puzzleTheme(false),
       home:ScreenPage(session:s,id:2)));
     await tester.pump();
-    await tester.tap(find.byKey(const ValueKey('home-open-world-green_valley')));
+    await tester.tap(
+        find.byKey(const ValueKey('mega-home-world-green_valley')));
     await tester.pump();
     await tester.pump(const Duration(milliseconds:450));
-    // Assert route + world argument, not the placeholder text shown only when
-    // the mock catalogue has zero published stage artwork.
     final stageRoutes=tester.widgetList<ScreenPage>(find.byType(ScreenPage))
         .where((page)=>page.id==4).toList();
     expect(stageRoutes,hasLength(1));
     expect(stageRoutes.single.extra['world'],'green_valley');
     await tester.pumpWidget(const SizedBox.shrink());
   });
-
   testWidgets('Missing Snow Land scene shows its map, never the Green Valley village',
       (tester) async {
     SharedPreferences.setMockInitialValues({});
@@ -193,10 +191,13 @@ void main() {
     await tester.pumpWidget(MaterialApp(theme:puzzleTheme(true),
       home:ScreenPage(session:s,id:2)));
     await tester.pump();
+    // No Snow Land village scene exists: home must show the Snow Land
+    // world card, never leak the Green Valley village scene.
     expect(find.byType(PublishedVillageScene),findsNothing);
-    expect(find.byKey(const ValueKey('village-world-map-snow_land')),findsOneWidget);
-    expect(find.text('خريطة ترميم هذا العالم لم تُنشر بعد'),findsNothing);
-    expect(find.byType(PublishedVillageScene),findsNothing);
+    expect(s.villagesForWorld('snow_land'),isEmpty);
+    expect(find.byKey(const ValueKey('mega-home-world-snow_land')),
+        findsOneWidget);
+    expect(find.text('أرض الثلج'),findsWidgets);
     await tester.pumpWidget(const SizedBox.shrink());
   });
   test('A new world from a freshly published API catalog needs no bundled asset',
@@ -256,8 +257,9 @@ void main() {
     await tester.pumpWidget(MaterialApp(theme:puzzleTheme(true),
       home:ScreenPage(session:s,id:2)));
     await tester.pump();
-    expect(tester.widget<PublishedVillageScene>(
-      find.byType(PublishedVillageScene)).scene['id'],'snow-scene');
+    expect(s.villagesForWorld('snow_land').single['id'],'snow-scene');
+    expect(find.byKey(const ValueKey('mega-home-world-snow_land')),
+        findsOneWidget);
 
     // Simulate Laravel's next published catalog snapshot, not a client update.
     s.catalogData['studio_content']=[
@@ -268,11 +270,11 @@ void main() {
     s.catalogEpoch++;
     s.notifyListeners();
     await tester.pump();
-    expect(tester.widget<PublishedVillageScene>(
-      find.byType(PublishedVillageScene)).scene['id'],'snow-village-v2');
+    expect(s.villagesForWorld('snow_land').single['id'],'snow-village-v2');
+    expect(find.byKey(const ValueKey('mega-home-world-snow_land')),
+        findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
-
   testWidgets('Unknown worlds do not show the Green Valley backdrop on error',
       (tester) async {
     const scene={

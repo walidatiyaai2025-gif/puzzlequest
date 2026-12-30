@@ -14,5 +14,6 @@ export 'social_friends_tab.dart';
 export 'social_gifts_tab.dart';
 export 'social_hub_screen.dart';
 export 'social_league_tab.dart';
+export 'retention_social_api.dart';
 export 'social_models.dart';
 export 'social_shared.dart';

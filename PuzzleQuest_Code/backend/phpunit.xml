@@ -34,5 +34,9 @@
         <env name="PULSE_ENABLED" value="false"/>
         <env name="TELESCOPE_ENABLED" value="false"/>
         <env name="NIGHTWATCH_ENABLED" value="false"/>
+        <!-- Variety golden/combo coin+score bonuses are hash/timing
+             dependent; core economy tests assert exact 500/50/double
+             totals, so variety is opt-in per test (VarietyTest). -->
+        <env name="VARIETY_ENABLED" value="false"/>
     </php>
 </phpunit>

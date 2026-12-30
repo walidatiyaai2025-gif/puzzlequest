@@ -143,7 +143,7 @@ void main() {
     await tester.tap(find.text('افتح'));
     await tester.pumpAndSettle();
     expect(find.text('جامع النجوم'), findsOneWidget);
-    expect(find.textContaining('المكافأة'), findsOneWidget);
+    expect(find.textContaining('المكافأة:'), findsOneWidget);
 
     await tester.tap(find.text('استلم المكافأة'));
     await tester.pumpAndSettle();

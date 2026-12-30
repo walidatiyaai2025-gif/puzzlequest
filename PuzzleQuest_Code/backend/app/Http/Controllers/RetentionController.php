@@ -3,51 +3,51 @@ namespace App\Http\Controllers;
 use App\Services\{Identity, Retention};
 use Illuminate\Http\Request;
 
-/**
- * Retention loops API (wave 4). Kept out of GameController so the
- * feature ships as additive files; all authority lives in
- * App\Services\Retention. The app sends no streak/points/XP/prize —
- * only which server-defined reward it wants to claim.
- */
+/** Retention endpoints; all decisions live in Retention. */
 final class RetentionController extends Controller {
     public function __construct(private Retention $retention, private Identity $identity) {}
-    private function player(Request $r): object {
+    private function uid(Request $r): int {
         $u = $r->attributes->get('player');
         $this->identity->eligible($u);
-        return $u;
+        return (int) $u->id;
     }
-    public function state(Request $r) {
-        return response()->json($this->retention->state($this->player($r)->id))
+    private function noStore(array $payload) {
+        return response()->json($payload)
             ->header('Cache-Control', 'private, no-store, max-age=0');
     }
-    public function checkin(Request $r) {
-        return response()->json($this->retention->checkin($this->player($r)->id));
+    public function state(Request $r) {
+        return $this->noStore($this->retention->state($this->uid($r)));
     }
     public function buyFreeze(Request $r) {
-        return response()->json($this->retention->buyFreeze($this->player($r)->id));
+        return $this->noStore($this->retention->buyFreeze(
+            $this->uid($r), (string) $r->attributes->get('operation_key')));
+    }
+    public function applyFreeze(Request $r) {
+        return $this->noStore($this->retention->applyFreeze($this->uid($r)));
     }
     public function repairStreak(Request $r) {
-        return response()->json($this->retention->repairStreak($this->player($r)->id));
+        return $this->noStore($this->retention->repairStreak(
+            $this->uid($r), (string) $r->attributes->get('operation_key')));
     }
-    public function claimComeback(Request $r) {
-        return response()->json($this->retention->claimComeback($this->player($r)->id));
+    public function league(Request $r) {
+        return $this->noStore($this->retention->league($this->uid($r)));
     }
-    public function claimSeason(Request $r) {
-        $d = $r->validate(['level' => 'required|integer|min:1|max:100']);
-        return response()->json(
-            $this->retention->claimSeasonLevel($this->player($r)->id, (int) $d['level']));
+    public function events(Request $r) {
+        $this->uid($r);
+        return $this->noStore($this->retention->events());
     }
-    public function claimDoubleCoins(Request $r) {
-        $d = $r->validate(['attempt_id' => 'required|uuid']);
-        return response()->json(
-            $this->retention->claimDoubleCoins($this->player($r)->id, $d['attempt_id']));
+    public function seasonPass(Request $r) {
+        return $this->noStore($this->retention->seasonPass($this->uid($r)));
     }
-    public function startRush(Request $r) {
-        return response()->json($this->retention->startRush($this->player($r)->id));
+    public function claimSeasonTier(Request $r) {
+        $d = $r->validate([
+            'tier' => 'required|integer|between:1,50',
+            'track' => 'required|in:free,premium',
+        ]);
+        return $this->noStore($this->retention->claimSeasonTier(
+            $this->uid($r), (int) $d['tier'], $d['track']));
     }
-    public function claimRush(Request $r) {
-        $d = $r->validate(['run_id' => 'required|uuid']);
-        return response()->json(
-            $this->retention->claimRush($this->player($r)->id, $d['run_id']));
+    public function buySeasonPremium(Request $r) {
+        return $this->noStore($this->retention->buySeasonPremium($this->uid($r)));
     }
 }

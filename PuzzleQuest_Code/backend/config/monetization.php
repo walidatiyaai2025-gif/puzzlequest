@@ -44,6 +44,9 @@ return [
     // Rewarded-ad frequency caps (server-enforced at request time;
     // grants still require Google SSV). Counts granted + live pending
     // requests for the UTC day so parallel requests cannot bypass caps.
+    // offline_download (35 verified ads) and skip_level (up to 16) are
+    // exempt: their approved server targets exceed these caps, and
+    // capping them would make the mechanics unreachable.
     'rewarded' => [
         'daily_cap' => 30,
         'per_type_daily_cap' => 12,

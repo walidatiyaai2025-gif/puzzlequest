@@ -274,7 +274,11 @@ void main() {
     late PuzzleSession session;
     late GuideTips tips;
 
-    setUp(() {
+    // Fixtures must be created inside each testWidgets body: GuideTips
+    // queues work on a Future created in its constructor, and a queue
+    // created in setUp (real-async zone) never completes when awaited /
+    // pumped from the FakeAsync test zone (the overlay tests hung).
+    void initFixture() {
       SharedPreferences.setMockInitialValues({});
       session = PuzzleSession()
         ..arabic = true
@@ -285,9 +289,8 @@ void main() {
         saveHistory: (h) async => history = h,
         now: () => noon,
       );
-    });
-
-    tearDown(() => session.dispose());
+      addTearDown(session.dispose);
+    }
 
     Widget host({bool rtl = true}) => MaterialApp(
           home: Directionality(
@@ -301,11 +304,19 @@ void main() {
           ),
         );
 
+    // maybeShow completes via a queued microtask; awaiting it directly
+    // in the FakeAsync zone deadlocks (microtasks only flush on pump).
+    Future<void> showTip(WidgetTester tester, Future<bool> shown) async {
+      await tester.pump();
+      expect(await shown, isTrue);
+    }
+
     testWidgets('Arabic welcome bubble, RTL anchored, dismissible',
         (tester) async {
+      initFixture();
       await tester.pumpWidget(host());
       expect(find.byKey(const ValueKey('guide-tip-dismiss')), findsNothing);
-      await tips.maybeShow(context: GuideContext.welcome, guideEnabled: true);
+      await showTip(tester, tips.maybeShow(context: GuideContext.welcome, guideEnabled: true));
       await tester.pump();
       expect(find.textContaining('أهلًا بيك'), findsOneWidget);
       expect(find.byType(GuideMascot), findsOneWidget);
@@ -320,9 +331,10 @@ void main() {
     });
 
     testWidgets('English bubble mirrors to LTR', (tester) async {
+      initFixture();
       session.arabic = false;
       await tester.pumpWidget(host(rtl: false));
-      await tips.maybeShow(context: GuideContext.win, guideEnabled: true);
+      await showTip(tester, tips.maybeShow(context: GuideContext.win, guideEnabled: true));
       await tester.pump();
       expect(find.textContaining('Well done'), findsOneWidget);
       final mascot = tester.getCenter(find.byType(GuideMascot));
@@ -332,13 +344,14 @@ void main() {
     });
 
     testWidgets('action button navigates and dismisses', (tester) async {
+      initFixture();
       var acted = false;
       await tester.pumpWidget(host());
-      await tips.maybeShow(
+      await showTip(tester, tips.maybeShow(
         context: GuideContext.wheelReady,
         guideEnabled: true,
         onAction: () => acted = true,
-      );
+      ));
       await tester.pump();
       await tester.tap(find.byKey(const ValueKey('guide-tip-action')));
       await tester.pump();
@@ -349,22 +362,26 @@ void main() {
 
     testWidgets('hide-guide button turns the guide off globally',
         (tester) async {
+      initFixture();
       await tester.pumpWidget(host());
-      await tips.maybeShow(context: GuideContext.win, guideEnabled: true);
+      await showTip(tester, tips.maybeShow(context: GuideContext.win, guideEnabled: true));
       await tester.pump();
       expect(session.guideEnabled, isTrue);
       await tester.tap(find.byKey(const ValueKey('guide-tip-hide')));
       await tester.pump();
       await tester.pump();
       expect(session.guideEnabled, isFalse);
-      final prefs = await SharedPreferences.getInstance();
-      expect(prefs.getBool('puzzlequest.guide_enabled'), isFalse);
+      final guideEnabledPref = await tester.runAsync(() async =>
+          (await SharedPreferences.getInstance())
+              .getBool('puzzlequest.guide_enabled'));
+      expect(guideEnabledPref, isFalse);
       await tester.pumpWidget(const SizedBox());
     });
 
     testWidgets('auto-dismisses after its window', (tester) async {
+      initFixture();
       await tester.pumpWidget(host());
-      await tips.maybeShow(context: GuideContext.win, guideEnabled: true);
+      await showTip(tester, tips.maybeShow(context: GuideContext.win, guideEnabled: true));
       await tester.pump();
       expect(find.textContaining('برافو'), findsOneWidget);
       await tester.pump(const Duration(seconds: 9));

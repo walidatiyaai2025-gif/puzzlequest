@@ -137,6 +137,11 @@ final class MonetizationTest extends TestCase {
         catch (\Illuminate\Http\Exceptions\HttpResponseException $e) {
             $this->assertSame(409, $e->getResponse()->getStatusCode());
         }
+        // Progression-gated types stay reachable past the caps: offline
+        // download needs 35 verified ads and skip needs up to 16, both
+        // above daily_cap=2/per_type=1 here.
+        $m->assertRewardedAllowed($uid, 'offline_download');
+        $m->assertRewardedAllowed($uid, 'skip_level');
         // Cooldown alone (caps lifted) blocks same type, not other types.
         app(Settings::class)->set('monetization', ['rewarded' => [
             'daily_cap' => 30, 'per_type_daily_cap' => 12, 'cooldown_seconds' => 60,

@@ -94,15 +94,18 @@ class _SocialFriendsTabState extends State<SocialFriendsTab> {
             children: [
               const Icon(Icons.people, color: PQColors.gold, size: 20),
               const SizedBox(width: 8),
-              Text(
-                '${socialArabicDigits(widget.friends.length)} صديقًا · '
-                '${socialArabicDigits(online)} متصل الآن',
-                style: const TextStyle(
-                  color: PQColors.white,
-                  fontWeight: FontWeight.bold,
+              Expanded(
+                child: Text(
+                  '${socialArabicDigits(widget.friends.length)} صديقًا · '
+                  '${socialArabicDigits(online)} متصل الآن',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: PQColors.white,
+                    fontWeight: FontWeight.bold,
+                  ),
                 ),
               ),
-              const Spacer(),
               if (widget.callbacks.onInviteFriend != null)
                 TextButton.icon(
                   onPressed: widget.callbacks.onInviteFriend,
@@ -163,7 +166,12 @@ class _SocialFriendsTabState extends State<SocialFriendsTab> {
                       ),
                     ),
                     const SizedBox(width: 8),
-                    SocialLevelChip(level: friend.level),
+                    Flexible(
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: SocialLevelChip(level: friend.level),
+                      ),
+                    ),
                   ],
                 ),
                 const SizedBox(height: 4),
@@ -193,7 +201,10 @@ class _SocialFriendsTabState extends State<SocialFriendsTab> {
               icon: const Icon(Icons.sports_esports, color: PQColors.gold),
             ),
           const SizedBox(width: 4),
-          FilledButton.icon(
+          Flexible(
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: FilledButton.icon(
             onPressed: canSend ? () => _send(friend) : null,
             icon: busy
                 ? const SizedBox(
@@ -208,6 +219,8 @@ class _SocialFriendsTabState extends State<SocialFriendsTab> {
                   : cooldown > Duration.zero
                       ? socialArabicDigits(socialCooldownLabel(cooldown))
                       : 'هدية',
+            ),
+              ),
             ),
           ),
         ],

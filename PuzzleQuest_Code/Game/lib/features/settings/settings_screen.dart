@@ -436,18 +436,22 @@ class PqSettingsScreen extends StatelessWidget {
 
   Widget _section(BuildContext context, PqSettingsState state, IconData icon,
       String title, List<Widget> children) {
+    // Material (not a decorated Container) so ListTile/SwitchListTile
+    // ink and backgrounds paint visibly inside the section card.
     return Container(
       margin: const EdgeInsets.only(bottom: PQSpace.x4),
-      decoration: BoxDecoration(
+      child: Material(
         color: state.highContrast
             ? const Color(0xFF000000)
             : PQColors.surface,
-        borderRadius: BorderRadius.circular(PQRadii.card),
-        border: state.highContrast
-            ? Border.all(color: PQColors.white, width: 2)
-            : null,
-      ),
-      child: Column(
+        clipBehavior: Clip.antiAlias,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(PQRadii.card),
+          side: state.highContrast
+              ? const BorderSide(color: PQColors.white, width: 2)
+              : BorderSide.none,
+        ),
+        child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Padding(
@@ -470,6 +474,7 @@ class PqSettingsScreen extends StatelessWidget {
           ...children,
           const SizedBox(height: PQSpace.x2),
         ],
+        ),
       ),
     );
   }

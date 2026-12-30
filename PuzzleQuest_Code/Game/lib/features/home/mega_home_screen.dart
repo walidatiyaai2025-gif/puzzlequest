@@ -243,20 +243,30 @@ class _MegaHomeScreenState extends State<MegaHomeScreen>
                 ),
               ),
             ),
-            MegaHomeWalletChip(
+            Flexible(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: MegaHomeWalletChip(
               key: const ValueKey('mega-home-coins'),
               amount: player.coins,
               semanticsLabel: 'العملات',
               onTap: widget.onWalletTap,
+                ),
+              ),
             ),
             const SizedBox(width: 8),
-            MegaHomeWalletChip(
+            Flexible(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: MegaHomeWalletChip(
               key: const ValueKey('mega-home-gems'),
               amount: player.gems,
               semanticsLabel: widget.gemLabel,
               icon: Icons.diamond_rounded,
               gradient: const [Color(0xFF00B4DB), Color(0xFF6A3DF0)],
               onTap: widget.onWalletTap,
+                ),
+              ),
             ),
           ],
         ),
@@ -284,7 +294,7 @@ class _MegaHomeScreenState extends State<MegaHomeScreen>
     return Column(
       children: [
         SizedBox(
-          height: 215,
+          height: MediaQuery.textScalerOf(context).scale(215).clamp(215.0, 300.0),
           child: PageView.builder(
             key: const ValueKey('mega-home-carousel'),
             controller: _pages,
@@ -425,7 +435,7 @@ class _MegaHomeScreenState extends State<MegaHomeScreen>
         ],
       );
     }
-    Widget card(Widget child) => Expanded(child: SizedBox(height: 128, child: child));
+    Widget card(Widget child) => Expanded(child: SizedBox(height: MediaQuery.textScalerOf(context).scale(128).clamp(128.0, 190.0), child: child));
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [

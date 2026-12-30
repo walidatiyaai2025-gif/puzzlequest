@@ -92,7 +92,7 @@ void main() {
       expect(peak(0), lessThan(peak(0.5)));
       expect(peak(0.5), lessThan(peak(1)));
       expect(peak(0), greaterThan(0)); // lowest setting still perceptible
-      expect(peak(double.nan), peak(1)); // non-finite treated as full
+      expect(peak(double.nan), peak(0.6)); // non-finite -> canonical 0.6
     });
 
     test('reduced motion silences decorative, softens the rest', () {

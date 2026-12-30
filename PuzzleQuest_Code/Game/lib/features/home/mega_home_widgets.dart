@@ -194,13 +194,17 @@ class _MegaHomeXpBarState extends State<MegaHomeXpBar>
               children: [
                 Row(
                   children: [
-                    Text(
+                    Flexible(
+                      child: Text(
                       'المستوى ${player.level}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
                         color: Colors.white,
                         fontWeight: FontWeight.w800,
                         fontSize: 15,
                         shadows: [Shadow(color: Colors.black38, blurRadius: 4)],
+                      ),
                       ),
                     ),
                     if (player.justLeveledUp) ...[
@@ -210,10 +214,16 @@ class _MegaHomeXpBarState extends State<MegaHomeXpBar>
                         color: Color(0xFFF59E0B),
                       ),
                     ],
-                    const Spacer(),
-                    Text(
-                      'بقي ${player.xpRemaining} للمستوى التالي',
-                      style: const TextStyle(color: Colors.white70, fontSize: 12),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'بقي ${player.xpRemaining} للمستوى التالي',
+                        textAlign: TextAlign.end,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style:
+                            const TextStyle(color: Colors.white70, fontSize: 12),
+                      ),
                     ),
                   ],
                 ),
@@ -421,12 +431,15 @@ class _MegaHomeQuickPlayButtonState extends State<MegaHomeQuickPlayButton>
                     const Icon(Icons.play_arrow_rounded,
                         color: Colors.white, size: 34),
                     const SizedBox(width: 8),
-                    Column(
+                    Flexible(
+                        child: Column(
                       mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
                           widget.label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                           style: const TextStyle(
                             color: Colors.white,
                             fontSize: 23,
@@ -436,6 +449,8 @@ class _MegaHomeQuickPlayButtonState extends State<MegaHomeQuickPlayButton>
                         if (widget.subtitle != null)
                           Text(
                             widget.subtitle!,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                             style: const TextStyle(
                               color: Colors.white70,
                               fontSize: 12.5,
@@ -443,7 +458,7 @@ class _MegaHomeQuickPlayButtonState extends State<MegaHomeQuickPlayButton>
                             ),
                           ),
                       ],
-                    ),
+                        )),
                   ],
                 ),
               ),
