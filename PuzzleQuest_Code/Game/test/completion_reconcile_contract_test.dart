@@ -9,3 +9,4 @@ void main(){
     expect(s,contains('_syncPending=true'));
   });
 }
+// earned rewarded proof must not surface as load failure (see ads_service sameAccount)

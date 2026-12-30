@@ -331,13 +331,18 @@ class RewardedAdsService {
       // Normally dismissal resolves immediately. Mediation SDKs occasionally
       // omit a dismissal event; release the loading state shortly after the
       // actual SDK reward event instead of spinning for three minutes.
-      await Future.any(<Future<void>>[
-        finished.future,
-        earnedOnDevice.future.then((_) async {
-          await Future<void>.delayed(const Duration(seconds:12));
-        }),
-      ]).timeout(const Duration(seconds:90),
-        onTimeout:()=>throw const RewardedAdException('unavailable'));
+      try{
+        await Future.any(<Future<void>>[
+          finished.future,
+          earnedOnDevice.future.then((_) async {
+            await Future<void>.delayed(const Duration(seconds:12));
+          }),
+        ]).timeout(const Duration(seconds:90),
+          onTimeout:()=>throw const RewardedAdException('unavailable'));
+      }catch(_){
+        // Earned proof wins over show/dismiss errors: SSV may already grant.
+        if(!earnedOnDevice.isCompleted)rethrow;
+      }
     } finally {await ad.dispose();}
     // Different mediation adapters may fire "earned" after "dismissed".
     if(!earnedOnDevice.isCompleted){
@@ -354,11 +359,10 @@ class RewardedAdsService {
         // An already signed server grant remains valid, even if disk fails.
       }
     }
-    ensureActive();
+    if(!sameAccount())return {'verification_pending':true,'reward_request_id':rewardId};
     if(!earnedOnDevice.isCompleted){
       try {
         final outcome=await _checkReward(rewardId,expectedBearer:bearer);
-        ensureActive();
         if(outcome['confirmed']==true)return outcome;
       }catch(_){}
       return {'ad_not_completed':true,'reward_request_id':rewardId};
@@ -375,13 +379,11 @@ class RewardedAdsService {
         return true;
       }
       return false;
-    },isActive:active).timeout(const Duration(seconds:10),onTimeout:()=>false);
-    ensureActive();
+    },isActive:sameAccount).timeout(const Duration(seconds:10),onTimeout:()=>false);
     if(confirmed && grantedResponse!=null){
       final result=RewardGrantResult.fromServer(rewardId,grantedResponse!);
       if(result['confirmed']==true){
         await _refreshConfirmedBalance(expectedBearer:bearer);
-        ensureActive();
         if(pendingPrefs!=null && pendingKey!=null && kind!='full_image'){
           await pendingPrefs.remove(pendingKey);
         }
@@ -424,11 +426,10 @@ class RewardedAdsService {
       }
       return RewardGrantResult.fromServer(requestId,response);
     },requestId:requestId,isActive:active);
-    if(!active())return {'verification_pending':true,'reward_request_id':requestId};
+    if(result['confirmed']!=true&&!active())return {'verification_pending':true,'reward_request_id':requestId};
     if(result['confirmed']==true){
       session.trackAnalytics('ad_claimed',{'ad_kind':kind});
       await _refreshConfirmedBalance(expectedBearer:bearer);
-      if(!active())return {'verification_pending':true,'reward_request_id':requestId};
       if(kind!='full_image'){
         if(playerId!=null){
           final prefs=await SharedPreferences.getInstance();
