@@ -2938,6 +2938,10 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
       case 'full_image': return s.tr('عرض الصورة الكاملة','Full image preview');
       case 'starter_pack': return s.tr('حزمة البداية','Starter pack');
       case 'remove_ads': return s.tr('إزالة الإعلانات','Remove ads');
+      case 'cosmetic_village_lanterns': return s.tr('فوانيس القرية الذهبية','Golden Village Lanterns');
+      case 'cosmetic_profile_frame': return s.tr('إطار الملف الملكي','Royal Profile Frame');
+      case 'cosmetic_golden_tray': return s.tr('صينية القطع الذهبية','Golden Piece Tray');
+      case 'cosmetic_nile_festival': return s.tr('زينة مهرجان النيل','Nile Festival Decor');
       default: return id.replaceAll('_',' ');
     }
   }
@@ -3004,8 +3008,9 @@ class _ScreenPageState extends State<ScreenPage> with WidgetsBindingObserver {
               Text('${number(offer['price_coins'])} 🪙',
                 textDirection:TextDirection.ltr),
               SizedBox(width:double.infinity,child:FilledButton(
-                onPressed:()=>_confirmPurchase(offer),
-                child:Text(s.tr('شراء','Buy'),maxLines:1))),
+                onPressed:offer['owned']==true?null:()=>_confirmPurchase(offer),
+                child:Text(offer['owned']==true
+                  ?s.tr('مملوك','Owned'):s.tr('شراء','Buy'),maxLines:1))),
             ],
           ));
         }),

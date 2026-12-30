@@ -81,6 +81,24 @@ final class ServerData {
             }
             $offers[] = $row;
         }
+        foreach ((array)($cfg['cosmetic_offers'] ?? []) as $cosmetic) {
+            $id = (string)($cosmetic['id'] ?? '');
+            if ($id === '') continue;
+            $owned = DB::table('claims')->where('user_id', $uid)
+                ->where('type', 'purchase_once')->where('reference', $id)->exists();
+            $offers[] = [
+                'id' => $id,
+                'title_ar' => (string)($titles[$id] ?? $cosmetic['title_ar'] ?? $cosmetic['title'] ?? $id),
+                'price_coins' => (int)($cosmetic['price_coins'] ?? 0),
+                'grants' => [],
+                'once_per_player' => true,
+                'cosmetic' => true,
+                'owned' => $owned,
+                'eligible' => !$owned,
+                'eligibility_reason' => $owned ? 'purchased' : null,
+                'window_ends_at' => null,
+            ];
+        }
         $removeAds = $monetization['remove_ads'];
         $offers[] = [
             'id' => 'remove_ads',

@@ -71,7 +71,8 @@ final class Ads {
             if(DB::table('reward_requests')->where('attempt_id',$attempt)->whereIn('type',['bonus_coins','double_reward'])->where('state','granted')->exists())Json::fail('bonus_already_claimed',409);
         }
         if($type==='double_reward'){
-            if(!Game::completionAward($uid,$attempt,$a->level_id))Json::fail('double_reward_not_eligible',409);
+            $award=Game::completionAward($uid,$attempt,$a->level_id);
+            if(!$award||!Game::doubleRewardEligible($uid,$award))Json::fail('double_reward_not_eligible',409);
             if(DB::table('reward_requests')->where('attempt_id',$attempt)->whereIn('type',['bonus_coins','double_reward'])->where('state','granted')->exists())Json::fail('double_reward_already_claimed',409);
         }
         // A 24-hour SSV confirmation window is NOT a 24-hour global ad lock.
@@ -195,7 +196,7 @@ final class Ads {
             }elseif($r->type==='double_reward'){
                 $attempt=DB::table('attempts')->where('id',$r->attempt_id)->where('user_id',$r->user_id)->first();
                 $award=$attempt?Game::completionAward($r->user_id,$r->attempt_id,$attempt->level_id):null;
-                if(!$award||DB::table('reward_requests')->where('attempt_id',$r->attempt_id)->whereIn('type',['bonus_coins','double_reward'])->where('state','granted')->exists())Json::fail('double_reward_already_claimed',409);
+                if(!$award||!Game::doubleRewardEligible($r->user_id,$award)||DB::table('reward_requests')->where('attempt_id',$r->attempt_id)->whereIn('type',['bonus_coins','double_reward'])->where('state','granted')->exists())Json::fail('double_reward_already_claimed',409);
                 $this->wallet->change($r->user_id,'double:'.$r->attempt_id,['coins'=>$award['coins']],['attempt_id'=>$r->attempt_id,'reward'=>'double_reward','base_reference'=>$award['reference']]);
             }else DB::table('preview_entitlements')->insert(['id'=>(string)Str::uuid(),'user_id'=>$r->user_id,'attempt_id'=>$r->attempt_id,'source'=>'rewarded','remaining_ms'=>10000,'created_at'=>now(),'updated_at'=>now()]);
             DB::table('reward_requests')->where('id',$r->id)->update(['state'=>'granted','provider_transaction_id'=>$query['transaction_id'],'updated_at'=>now()]);return ['accepted'=>true];

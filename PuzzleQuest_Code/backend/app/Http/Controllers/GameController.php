@@ -44,6 +44,15 @@ final class GameController extends Controller {
             }
         }
         unset($offer);
+        foreach((array)config('server_data.cosmetic_offers',[]) as $cosmetic){
+            $owned=DB::table('claims')->where('user_id',$this->uid($r))
+                ->where('type','purchase_once')->where('reference',$cosmetic['id'])->exists();
+            $offers[]=['id'=>$cosmetic['id'],'title'=>$cosmetic['title'],
+                'title_ar'=>$cosmetic['title_ar']??$cosmetic['title'],
+                'price_coins'=>(int)$cosmetic['price_coins'],'grants'=>[],
+                'once_per_player'=>true,'cosmetic'=>true,'owned'=>$owned,
+                'eligible'=>!$owned];
+        }
         $offers[]=['id'=>'remove_ads','title'=>'Remove Ads',
             'price_coins'=>$monetization['remove_ads']['price_coins'],
             'grants'=>[],'once_per_player'=>true,

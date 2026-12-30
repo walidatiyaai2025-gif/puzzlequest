@@ -208,6 +208,36 @@ final class DoubleRewardTest extends TestCase {
         $this->assertSame(70,$this->ledgerCoins($uid,'double:'.$replayId));
     }
 
+    public function test_repeat_decay_after_five_and_double_only_first_two(): void {
+        $u=$this->guest();$uid=$u['player']['id'];$this->enableAds();
+        $this->complete($u,$this->start($u)['id']); // first completion 500
+        $ids=[];
+        for($i=1;$i<=6;$i++){
+            $ids[$i]=$this->start($u)['id'];
+            $view=$this->complete($u,$ids[$i]);
+            // Promised 50 for the first five repeats today, then 10.
+            $this->assertSame($i<=5?50:10,$view['coins_awarded']);
+            // Ad doubling mirrors only the first two repeats of the day.
+            $this->assertSame($i<=2?50:0,$view['double_reward_coins']);
+        }
+        $meta=Json::read(DB::table('ledger')->where('user_id',$uid)
+            ->where('reference','repeat:'.$ids[6])->value('metadata'));
+        $this->assertSame(6,$meta['repeat_index_today']);
+        $this->assertTrue($meta['decayed']);
+        $this->assertSame(50,$meta['base_coins']);
+        // Third repeat cannot even request the double ad.
+        $this->postJson('/api/v1/ads/requests',
+            ['attempt_id'=>$ids[3],'type'=>'double_reward','platform'=>'android'],
+            $this->headers($u))->assertStatus(409)
+            ->assertJsonPath('error','double_reward_not_eligible');
+        // Second repeat still can, and SSV mirrors the actual 50.
+        $request=$this->requestAd($u,$ids[2],'double_reward');
+        $before=$this->coins($uid);
+        $this->getJson($this->ssvUrl($uid,$request,'double-decay-1'))
+            ->assertOk()->assertJsonPath('accepted',true);
+        $this->assertSame($before+50,$this->coins($uid));
+    }
+
     public function test_double_reward_requires_an_actual_award(): void {
         $u=$this->guest();$uid=$u['player']['id'];$this->enableAds();
         // Completed attempt with no ledger award (e.g. pre-feature repeat).

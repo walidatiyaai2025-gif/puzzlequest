@@ -77,10 +77,10 @@ final class VarietyTest extends TestCase {
         $ordered = array_merge([$golden], array_values(array_diff($ids, [$golden])));
         $result = $this->place($u, $a['id'], $this->events($a['id'], $ordered));
         $this->assertSame('completed', $result['state']);
-        // 300 start + 500 first completion + 25 golden; one-second batch
+        // 300 start + 500 first completion + 12 golden (halved, docs/34);
         // earns no combo. Score includes the +100 golden bonus.
-        $this->assertSame(825, $result['wallet']['coins']);
-        $this->assertSame(25, $result['variety']['bonuses']['golden']['coins']);
+        $this->assertSame(812, $result['wallet']['coins']);
+        $this->assertSame(12, $result['variety']['bonuses']['golden']['coins']);
         $this->assertArrayNotHasKey('combo', $result['variety']['bonuses']);
         $this->assertDatabaseHas('variety_stickers', [
             'user_id' => $u['player']['id'],
@@ -90,7 +90,7 @@ final class VarietyTest extends TestCase {
             ->where('reference', 'variety:golden:'.$a['id'])->count());
         // Replaying completion events never double-pays.
         $again = $this->place($u, $a['id'], $this->events($a['id'], $ordered));
-        $this->assertSame(825, $again['wallet']['coins']);
+        $this->assertSame(812, $again['wallet']['coins']);
     }
 
     public function test_mystery_box_mid_level_claims_exactly_once(): void {

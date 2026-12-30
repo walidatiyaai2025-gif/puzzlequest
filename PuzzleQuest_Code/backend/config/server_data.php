@@ -24,6 +24,25 @@ return [
         'full_image' => 'عرض الصورة الكاملة',
         'starter_pack' => 'حزمة البداية',
         'remove_ads' => 'إزالة الإعلانات نهائيًا',
+        'cosmetic_village_lanterns' => 'فوانيس القرية الذهبية',
+        'cosmetic_profile_frame' => 'إطار الملف الملكي',
+        'cosmetic_golden_tray' => 'صينية القطع الذهبية',
+        'cosmetic_nile_festival' => 'زينة مهرجان النيل',
+    ],
+
+    // Cosmetic coin sinks (release-prep economy tuning, docs/34).
+    // One-time, permanent, purely cosmetic entitlements priced in
+    // earned coins only. Ownership is the existing purchase_once
+    // claims row; no gameplay advantage is granted.
+    'cosmetic_offers' => [
+        ['id' => 'cosmetic_village_lanterns', 'title' => 'Golden Village Lanterns',
+         'title_ar' => 'فوانيس القرية الذهبية', 'price_coins' => 2000],
+        ['id' => 'cosmetic_profile_frame', 'title' => 'Royal Profile Frame',
+         'title_ar' => 'إطار الملف الملكي', 'price_coins' => 3500],
+        ['id' => 'cosmetic_golden_tray', 'title' => 'Golden Piece Tray',
+         'title_ar' => 'صينية القطع الذهبية', 'price_coins' => 5000],
+        ['id' => 'cosmetic_nile_festival', 'title' => 'Nile Festival Decor',
+         'title_ar' => 'زينة مهرجان النيل', 'price_coins' => 8000],
     ],
 
     // Achievement catalogue. `metric` is computed server-side from

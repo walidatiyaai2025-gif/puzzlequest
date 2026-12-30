@@ -6,6 +6,18 @@ final class Rewards {
     public function __construct(private Wallet $wallet,private ?Monetization $monetization=null){$this->monetization??=app(Monetization::class);}
     public function shop(int $uid,string $offer,string $operation): array {
         if($offer==='remove_ads')return $this->monetization->purchaseRemoveAds($uid,$operation);
+        $cosmetic=collect(config('server_data.cosmetic_offers',[]))->firstWhere('id',$offer);
+        if($cosmetic){
+            // Permanent cosmetic sink (docs/34): earned coins only, no
+            // gameplay grant, ownership = purchase_once claim. The
+            // wallet reference makes retries idempotent; a second
+            // purchase under a new operation key is a clean 409.
+            if(DB::table('claims')->where('user_id',$uid)->where('type','purchase_once')->where('reference',$offer)->exists())Json::fail('already_purchased',409);
+            $price=(int)$cosmetic['price_coins'];
+            $result=$this->wallet->change($uid,'purchase:'.$operation,['coins'=>-$price],['offer'=>$offer,'price_coins'=>$price,'grants'=>[],'cosmetic'=>true]);
+            DB::table('claims')->insert(['user_id'=>$uid,'type'=>'purchase_once','reference'=>$offer,'created_at'=>now()]);
+            return ['wallet'=>$result,'offer'=>$offer,'owned'=>true];
+        }
         $v=collect(config('puzzlequest.rules.store.offers'))->firstWhere('id',$offer);if(!$v)Json::fail('offer_not_found',404);
         if($offer==='starter_pack'){
             // Timing rules + sticky A/B price are server decisions; an

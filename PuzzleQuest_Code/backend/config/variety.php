@@ -7,6 +7,9 @@
  * timestamps (game_events.created_at), the golden piece and the mystery
  * reward are deterministic hashes of the attempt id, stickers come from
  * verified progress, and village stages are gated on total best stars.
+ * Coin payouts were halved in release-prep economy tuning (docs/34):
+ * combo cap 15, golden 12, mystery EV ~14.7, album 75. Score bonuses
+ * are unchanged; only coin inflation was cut.
  * All coin/hint credits go through Wallet with idempotent references
  * (`variety:*`), so retries can never double-pay.
  */
@@ -20,12 +23,12 @@ return [
     'combo_min_chain' => 3,
     'combo_score_per_step' => 15,
     'combo_score_cap' => 240,
-    'combo_coins_per_step' => 2,
-    'combo_coins_cap' => 30,
+    'combo_coins_per_step' => 1,
+    'combo_coins_cap' => 15,
 
     // Golden piece: one server-picked piece per attempt. Placing it in the
     // first half of the puzzle pays full, later pays half (rounded down).
-    'golden_coins' => 25,
+    'golden_coins' => 12,
     'golden_score' => 100,
 
     // Mystery box: claimable once per attempt after this fraction of the
@@ -33,12 +36,12 @@ return [
     // table; the client never chooses or previews the exact prize.
     'mystery_unlock_fraction' => 0.5,
     'mystery_rewards' => [
+        ['coins' => 10, 'hints' => 0],
         ['coins' => 20, 'hints' => 0],
-        ['coins' => 40, 'hints' => 0],
+        ['coins' => 8, 'hints' => 1],
+        ['coins' => 30, 'hints' => 0],
         ['coins' => 15, 'hints' => 1],
-        ['coins' => 60, 'hints' => 0],
-        ['coins' => 30, 'hints' => 1],
-        ['coins' => 10, 'hints' => 0, 'shuffle_uses' => 1],
+        ['coins' => 5, 'hints' => 0, 'shuffle_uses' => 1],
     ],
 
     // Adaptive difficulty: no verified placement for this long (server
@@ -53,7 +56,7 @@ return [
     // Collection album: one sticker per published level (earned on first
     // verified completion; a 3-star best upgrades it to golden). Claiming
     // a fully collected world pays this once per world.
-    'album_world_reward' => ['coins' => 150, 'hints' => 1],
+    'album_world_reward' => ['coins' => 75, 'hints' => 1],
 
     // Village progression tied to stars: total best stars required to
     // advance each building TO the keyed stage, on top of the existing

@@ -20,7 +20,7 @@ return [
     'free_spins_per_day' => 1,
     // Extra spins are earned only through a verified AdMob SSV rewarded ad
     // (reward type `wheel_extra_spin`), after today's free spin, capped here.
-    'extra_spins_per_day' => 3,
+    'extra_spins_per_day' => 1, // release-prep tuning (docs/34): was 3
     'tiers' => [
         ['min_streak' => 1, 'prizes' => [
             ['id' => 'coins_20',   'label_ar' => '٢٠ عملة',   'label_en' => '20 coins',   'coins' => 20,  'hints' => 0, 'weight' => 30],

@@ -66,6 +66,39 @@ final class ServerDataTest extends TestCase {
         $this->assertSame($before['hints'] + 1, $after['hints']);
     }
 
+    public function test_cosmetic_sinks_are_one_time_coin_purchases(): void {
+        $u = $this->guest(); $uid = $u['player']['id'];
+        $catalog = $this->getJson('/api/v1/shop/catalog', $this->headers($u))
+            ->assertOk()->json();
+        $cosmetics = collect($catalog['offers'])
+            ->where('cosmetic', true)->values();
+        $this->assertSame([2000, 3500, 5000, 8000],
+            $cosmetics->pluck('price_coins')->all());
+        $this->assertTrue($cosmetics->every(
+            fn ($o) => $o['once_per_player'] && !$o['owned'] && $o['eligible']));
+        // Insufficient balance: clean conflict, no ownership, no charge.
+        $this->postJson('/api/v1/shop/purchases',
+            ['offer_id' => 'cosmetic_village_lanterns'], $this->headers($u))
+            ->assertConflict();
+        $this->assertSame(300, app(Wallet::class)->balance($uid)['coins']);
+        app(Wallet::class)->change($uid, 'test:fund-cosmetic', ['coins' => 5000]);
+        $this->postJson('/api/v1/shop/purchases',
+            ['offer_id' => 'cosmetic_village_lanterns'], $this->headers($u))
+            ->assertOk()->assertJsonPath('owned', true)
+            ->assertJsonPath('wallet.coins', 3300);
+        // Second purchase under a new operation key never re-charges.
+        $this->postJson('/api/v1/shop/purchases',
+            ['offer_id' => 'cosmetic_village_lanterns'], $this->headers($u))
+            ->assertConflict()->assertJsonPath('error', 'already_purchased');
+        $this->assertSame(3300, app(Wallet::class)->balance($uid)['coins']);
+        $catalog = $this->getJson('/api/v1/shop/catalog', $this->headers($u))
+            ->assertOk()->json();
+        $owned = collect($catalog['offers'])
+            ->firstWhere('id', 'cosmetic_village_lanterns');
+        $this->assertTrue($owned['owned']);
+        $this->assertFalse($owned['eligible']);
+    }
+
     public function test_achievement_progress_and_claim_pays_once(): void {
         $u = $this->guest(); $uid = $u['player']['id'];
         $rows = $this->getJson('/api/v1/achievements', $this->headers($u))
