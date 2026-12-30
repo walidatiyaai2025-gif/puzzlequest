@@ -1,4 +1,4 @@
-name: PuzzleQuest | v1.0.42 Signed Dashboard Update
+name: PuzzleQuest | v1.0.43 Signed Dashboard Update
 on:
   workflow_dispatch:
   push:
@@ -8,7 +8,7 @@ permissions:
   contents: read
   actions: read
 concurrency:
-  group: puzzlequest-v1.0.42-${{ github.ref }}
+  group: puzzlequest-v1.0.43-${{ github.ref }}
   cancel-in-progress: false
 jobs:
   exact-ci:
@@ -84,28 +84,28 @@ jobs:
           extensions: mbstring, curl, dom, fileinfo, openssl, pdo_mysql, sodium, gd, zip
       - name: Install production dependencies
         run: composer install --no-dev --prefer-dist --no-interaction --no-progress --optimize-autoloader
-      - name: Prepare disposable MariaDB databases and exact 1.0.41 base setup
+      - name: Prepare disposable MariaDB databases and exact 1.0.42 base setup
         working-directory: .
         env:
           MYSQL_PWD: pq_ci_root_only
         run: |
           mysql -h 127.0.0.1 -u root -e "CREATE DATABASE pq_fresh; CREATE DATABASE pq_upgrade; CREATE DATABASE pq_failed; CREATE DATABASE pq_recovery; CREATE USER 'pq_ci'@'%' IDENTIFIED BY 'pq_ci_test_only'; GRANT ALL ON pq_fresh.* TO 'pq_ci'@'%'; GRANT ALL ON pq_upgrade.* TO 'pq_ci'@'%'; GRANT ALL ON pq_failed.* TO 'pq_ci'@'%'; GRANT ALL ON pq_recovery.* TO 'pq_ci'@'%';"
-          git fetch --no-tags origin 93be3d0e9976abe139b70314f8616dac3c41ba6e
-          git worktree add --detach "$RUNNER_TEMP/pq-base" 93be3d0e9976abe139b70314f8616dac3c41ba6e
+          git fetch --no-tags origin 3188fc22cc56e56410ef56b2f8f6e4103625f231
+          git worktree add --detach "$RUNNER_TEMP/pq-base" 3188fc22cc56e56410ef56b2f8f6e4103625f231
           (cd "$RUNNER_TEMP/pq-base" && git lfs pull --include="PuzzleQuest_Code/Game/assets/**,PuzzleQuest_Code/backend/public/content/**" --exclude="")
           BASE="$RUNNER_TEMP/pq-base/PuzzleQuest_Code/backend"
           (cd "$BASE" && composer install --no-dev --prefer-dist --no-interaction --no-progress --optimize-autoloader)
-          (cd "$BASE" && PUZZLEQUEST_GIT_SHA=93be3d0e9976abe139b70314f8616dac3c41ba6e python3 tools_build_cpanel_setup.py --output "$RUNNER_TEMP/base-setup.zip")
+          (cd "$BASE" && PUZZLEQUEST_GIT_SHA=3188fc22cc56e56410ef56b2f8f6e4103625f231 python3 tools_build_cpanel_setup.py --output "$RUNNER_TEMP/base-setup.zip")
       - name: Build trusted signed final upgrade and same-source Setup
         run: |
-          test "$(cat VERSION)" = "1.0.42"
+          test "$(cat VERSION)" = "1.0.43"
           test -n "$PUZZLEQUEST_UPDATE_SIGNING_KEY_B64"
           test -n "$PUZZLEQUEST_UPDATE_PUBLIC_KEY_B64"
           composer audit --locked --no-interaction
           python3 -m pip install --disable-pip-version-check pynacl==1.5.0
           python3 tools_build_cpanel_update.py --out dist
           (cd dist && sha256sum -c SHA256SUMS.txt)
-          python3 tools_build_cpanel_setup.py --output dist/PuzzleQuest-Setup-v1.0.42.zip
+          python3 tools_build_cpanel_setup.py --output dist/PuzzleQuest-Setup-v1.0.43.zip
 
       - name: Verify trusted package signatures, payload, versions and setup provenance
         run: |
@@ -115,26 +115,26 @@ jobs:
           folder=pathlib.Path('dist')
           key=VerifyKey(base64.b64decode(os.environ['PUZZLEQUEST_UPDATE_PUBLIC_KEY_B64'].strip(),validate=True))
           spec=json.loads(pathlib.Path('release/update-files.json').read_text())
-          assert (spec['from_version'],spec['version'])==('1.0.41','1.0.42')
+          assert (spec['from_version'],spec['version'])==('1.0.42','1.0.43')
           assert spec['vendor_delta'] is False and not [f for f in spec['files'] if f.startswith('vendor/')]
-          path=folder/'PuzzleQuest-Update-v1.0.42.zip'
+          path=folder/'PuzzleQuest-Update-v1.0.43.zip'
           with zipfile.ZipFile(path) as z:
               assert z.testzip() is None
               body=z.read('release.json')
               key.verify(body,base64.b64decode(z.read('release.sig').strip(),validate=True))
               m=json.loads(body)
-              assert (m['git_sha'],m['from_version'],m['version'])==(os.environ['GITHUB_SHA'],'1.0.41','1.0.42')
+              assert (m['git_sha'],m['from_version'],m['version'])==(os.environ['GITHUB_SHA'],'1.0.42','1.0.43')
               assert set(m['files'])==set(spec['files'])
-              assert m['migrations']==spec['migrations']==[]
+              assert m['migrations']==spec['migrations']==['2026_12_29_000010_create_player_streaks']
               assert m['dependencies']['composer']=='unchanged'
               for file,digest in m['files'].items():
                   assert hashlib.sha256(z.read('payload/'+file)).hexdigest()==digest
                   assert '..' not in pathlib.PurePosixPath(file).parts
                   assert not file.startswith('storage/') and '.env' not in file.split('/')
-          setup=folder/'PuzzleQuest-Setup-v1.0.42.zip'
+          setup=folder/'PuzzleQuest-Setup-v1.0.43.zip'
           with zipfile.ZipFile(setup) as z:
               assert z.testzip() is None
-              assert z.read('puzzlequest_app/VERSION').strip()==b'1.0.42'
+              assert z.read('puzzlequest_app/VERSION').strip()==b'1.0.43'
               sm=json.loads(z.read('puzzlequest_app/SETUP_MANIFEST.json'))
               assert sm['git_sha']==os.environ['GITHUB_SHA']
               for name in ('puzzlequest_app/vendor/autoload.php','puzzlequest_app/app/Http/Controllers/DailyChallengeController.php','puzzlequest_app/app/Http/Controllers/AnalyticsController.php','puzzlequest_app/database/migrations/2026_12_29_000001_create_daily_challenge.php','puzzlequest_app/database/migrations/2026_12_29_000002_create_gameplay_analytics_events.php','puzzlequest_app/resources/views/admin/analytics.blade.php','public_html/puzzlequest.50sols.com/index.php','public_html/puzzlequest.50sols.com/install/index.php'):
@@ -152,7 +152,7 @@ jobs:
         env:
           PQ_DB_PORT: '3306'
         run: |
-          python3 .github/scripts/puzzlequest-package-acceptance.py PuzzleQuest_Code/backend/dist/PuzzleQuest-Setup-v1.0.42.zip PuzzleQuest_Code/backend/dist/PuzzleQuest-Update-v1.0.42.zip "$RUNNER_TEMP/base-setup.zip"
+          python3 .github/scripts/puzzlequest-package-acceptance.py PuzzleQuest_Code/backend/dist/PuzzleQuest-Setup-v1.0.43.zip PuzzleQuest_Code/backend/dist/PuzzleQuest-Update-v1.0.43.zip "$RUNNER_TEMP/base-setup.zip"
 
       - name: Record exact-source acceptance evidence
         env:
@@ -160,16 +160,16 @@ jobs:
         run: |
           python3 - <<'PY'
           import json,os,pathlib
-          evidence={'git_sha':os.environ['GITHUB_SHA'],'convergence_run':os.environ['CONVERGENCE_RUN'],'release_run':os.environ['GITHUB_RUN_ID'],'fresh_install':'pass','upgrade_1.0.41_to_1.0.42':'pass','migrations':[],'preservation_and_recovery':'pass','production_deployed':False}
+          evidence={'git_sha':os.environ['GITHUB_SHA'],'convergence_run':os.environ['CONVERGENCE_RUN'],'release_run':os.environ['GITHUB_RUN_ID'],'fresh_install':'pass','upgrade_1.0.42_to_1.0.43':'pass','migrations':['2026_12_29_000010_create_player_streaks'],'preservation_and_recovery':'pass','production_deployed':False}
           path=pathlib.Path('dist/TEST_RESULTS.json')
           path.write_text(json.dumps(evidence,indent=2)+'\n')
           PY
       - name: Publish signed daily and analytics update
         uses: actions/upload-artifact@v4
         with:
-          name: PuzzleQuest-Update-v1.0.42-SIGNED
+          name: PuzzleQuest-Update-v1.0.43-SIGNED
           path: |
-            PuzzleQuest_Code/backend/dist/PuzzleQuest-Update-v1.0.42.zip
+            PuzzleQuest_Code/backend/dist/PuzzleQuest-Update-v1.0.43.zip
             PuzzleQuest_Code/backend/dist/RELEASE_NOTES.md
             PuzzleQuest_Code/backend/dist/BUILD_INFO.json
             PuzzleQuest_Code/backend/dist/SHA256SUMS.txt
@@ -179,7 +179,7 @@ jobs:
       - name: Publish one-ZIP fresh setup
         uses: actions/upload-artifact@v4
         with:
-          name: PuzzleQuest-Setup-v1.0.42
-          path: PuzzleQuest_Code/backend/dist/PuzzleQuest-Setup-v1.0.42.zip
+          name: PuzzleQuest-Setup-v1.0.43
+          path: PuzzleQuest_Code/backend/dist/PuzzleQuest-Setup-v1.0.43.zip
           retention-days: 30
           if-no-files-found: error

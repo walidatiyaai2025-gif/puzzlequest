@@ -8,6 +8,56 @@ use Illuminate\Support\Facades\RateLimiter;
 final class PerformancePolicy {
     public const MODES=['normal','high','critical','auto'];
     public const ENFORCEMENT=['observe','opt_in','all'];
+    /** Hard resource budget for the largest supported puzzle (100 pieces).
+     * Mirrored client-side by PuzzlePerformanceBudget in
+     * Game/lib/core/mobile_performance_diagnostics.dart and pinned by
+     * tools/contracts/test_pq_perf_ads_contract.py. Ceilings, not targets:
+     * content that needs more must shrink. Nothing here gates play behind
+     * payment or ads. */
+    public const SUPPORTED_PIECE_COUNTS=[16,36,64,100];
+    public const MAX_PIECE_COUNT=100;
+    public const MASTER_EDGE_PX=960;
+    public const FRAME_BUDGET_MICROS=16667;
+    public const MAX_ASSET_BYTES=20*1024*1024;
+    public const MAX_LEVEL_PACK_BYTES=12*1024*1024;
+    public const MAX_CONTENT_CACHE_BYTES=256*1024*1024;
+    public const MAX_CONCURRENT_DOWNLOADS=1;
+    public const MAX_DECODED_PUZZLE_BYTES=16*1024*1024;
+    public static function budget(): array {
+        return [
+            'supported_piece_counts'=>self::SUPPORTED_PIECE_COUNTS,
+            'max_piece_count'=>self::MAX_PIECE_COUNT,
+            'master_edge_px'=>self::MASTER_EDGE_PX,
+            'frame_budget_micros'=>self::FRAME_BUDGET_MICROS,
+            'max_asset_bytes'=>self::MAX_ASSET_BYTES,
+            'max_level_pack_bytes'=>self::MAX_LEVEL_PACK_BYTES,
+            'max_content_cache_bytes'=>self::MAX_CONTENT_CACHE_BYTES,
+            'max_concurrent_downloads'=>self::MAX_CONCURRENT_DOWNLOADS,
+            'max_decoded_puzzle_bytes'=>self::MAX_DECODED_PUZZLE_BYTES,
+            // master + one PNG and one mask SVG per piece, fetched
+            // sequentially: 201 assets at 100 pieces.
+            'max_level_asset_count'=>2*self::MAX_PIECE_COUNT+1,
+        ];
+    }
+    /** Estimated decoded RGBA bytes: 960x960 master plus each piece bitmap
+     * with a third-of-a-cell tab allowance. 100 pieces = 10,240,000. */
+    public static function decodedBytesEstimate(int $pieceCount): int {
+        if(!in_array($pieceCount,self::SUPPORTED_PIECE_COUNTS,true))
+            return self::MAX_DECODED_PUZZLE_BYTES+1;
+        $grid=(int)round(sqrt($pieceCount));
+        $cell=intdiv(self::MASTER_EDGE_PX,$grid);
+        $pieceEdge=intdiv($cell*4+2,3);
+        return self::MASTER_EDGE_PX*self::MASTER_EDGE_PX*4
+            +$pieceCount*$pieceEdge*$pieceEdge*4;
+    }
+    public static function levelPackWithinBudget(int $pieceCount,int $totalBytes): bool {
+        return in_array($pieceCount,self::SUPPORTED_PIECE_COUNTS,true)
+            &&$totalBytes>=0&&$totalBytes<=self::MAX_LEVEL_PACK_BYTES
+            &&self::decodedBytesEstimate($pieceCount)<=self::MAX_DECODED_PUZZLE_BYTES;
+    }
+    public static function cacheWithinBudget(int $totalBytes): bool {
+        return $totalBytes>=0&&$totalBytes<=self::MAX_CONTENT_CACHE_BYTES;
+    }
     public const READS=[
         'api/v1/missions'=>6,'api/v1/catalog'=>4,'api/v1/collections'=>6,
         'api/v1/village'=>10,'api/v1/shop'=>10,
@@ -86,7 +136,9 @@ final class PerformancePolicy {
 
     public static function client(): array {
         $mode=self::effective();
-        return ['schema_version'=>1,'mode'=>$mode]+match($mode){
+        // Additive budget block: older clients ignore unknown keys, newer
+        // clients can bound cache/downloads without another round trip.
+        return ['schema_version'=>1,'mode'=>$mode,'budget'=>self::budget()]+match($mode){
             'high'=>['visible_seconds'=>120,'activity_seconds'=>180,'catalog_seconds'=>900,'presence_seconds'=>60],
             'critical'=>['visible_seconds'=>300,'activity_seconds'=>300,'catalog_seconds'=>1800,'presence_seconds'=>60],
             default=>['visible_seconds'=>60,'activity_seconds'=>60,'catalog_seconds'=>600,'presence_seconds'=>30],

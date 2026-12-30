@@ -1,6 +1,6 @@
 <?php
 namespace Tests\Feature;
-use App\Services\{AdConfiguration,Identity};
+use App\Services\{AdConfiguration,Ads,Identity};
 use Database\Seeders\DatabaseSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\{DB,Hash,Cache};
@@ -202,5 +202,33 @@ final class AdPolicyTest extends TestCase {
    DB::table('ad_sessions')->where('user_id',$uid)->update(['completions'=>3]);
    $headers['Idempotency-Key']=(string)Str::uuid();
    $this->postJson('/api/v1/ads/interstitial/authorize',['attempt_id'=>$attempt],$headers)->assertOk()->assertJsonPath('eligible',true);
+ }
+
+ public function test_interstitial_hard_caps_can_only_tighten_never_loosen(): void {
+   // A misconfigured admin policy cannot create an ad wall.
+   $loose=Ads::interstitialPolicy(['min_minutes'=>0,'min_levels'=>0,
+     'max_30min'=>999,'max_session'=>999,'max_utc_day'=>999]);
+   $this->assertSame(8,$loose['min_minutes']);
+   $this->assertSame(3,$loose['min_levels']);
+   $this->assertSame(3,$loose['max_30min']);
+   $this->assertSame(3,$loose['max_session']);
+   $this->assertSame(6,$loose['max_utc_day']);
+   // Stricter settings are honoured; missing values use safe defaults.
+   $strict=Ads::interstitialPolicy(['min_minutes'=>11,'min_levels'=>4,
+     'max_30min'=>2,'max_session'=>2,'max_utc_day'=>5]);
+   $this->assertSame([11,4,2,2,5],[$strict['min_minutes'],$strict['min_levels'],
+     $strict['max_30min'],$strict['max_session'],$strict['max_utc_day']]);
+   $missing=Ads::interstitialPolicy([]);
+   $this->assertSame([8,3,3,3,6],[$missing['min_minutes'],$missing['min_levels'],
+     $missing['max_30min'],$missing['max_session'],$missing['max_utc_day']]);
+ }
+
+ public function test_rewarded_economy_is_optional_ssv_only_and_hints_earnable(): void {
+   $this->assertTrue(Ads::REWARDED_ADS_OPTIONAL);
+   $this->assertTrue(Ads::REWARD_GRANT_REQUIRES_SSV);
+   $this->assertTrue(Ads::HINTS_EARNABLE_WITHOUT_PAYMENT);
+   $this->assertSame(1,Ads::HINTS_PER_REWARDED_AD);
+   $this->assertSame(20,Ads::MAX_REWARDED_HINTS_PER_DAY);
+   $this->assertSame(12,Ads::MAX_PENDING_REWARD_REQUESTS);
  }
 }

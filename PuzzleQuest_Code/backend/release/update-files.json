@@ -1,19 +1,32 @@
 {
-  "from_version": "1.0.41",
-  "version": "1.0.42",
+  "from_version": "1.0.42",
+  "version": "1.0.43",
   "php_min": "8.3.0",
   "deployment_layout": "cpanel_fixed_subdomain_v1",
   "include_bundled_art": false,
   "include_production_vendor": false,
   "vendor_delta": false,
   "files": [
-    "app/Services/AdConfiguration.php",
-    "app/Services/AppAdsTxt.php",
-    "config/puzzlequest.php"
+    "app/Http/Controllers/RetentionController.php",
+    "app/Services/Ads.php",
+    "app/Services/CollectionsMastery.php",
+    "app/Services/DailyMissions.php",
+    "app/Services/Game.php",
+    "app/Services/GameplayAnalytics.php",
+    "app/Services/LiveOpsEvents.php",
+    "app/Services/LocalSchedule.php",
+    "app/Services/Notifications.php",
+    "app/Services/PerformancePolicy.php",
+    "app/Services/PlayerStreak.php",
+    "config/puzzlequest.php",
+    "database/migrations/2026_12_29_000010_create_player_streaks.php",
+    "routes/api.php"
   ],
-  "notes": "Meta Audience Network mediation defaults and app-ads.txt",
+  "notes": "Completion reconcile + PR50 daily retention",
   "supported_from_versions": [
-    "1.0.41"
+    "1.0.42"
   ],
-  "migrations": []
+  "migrations": [
+    "2026_12_29_000010_create_player_streaks"
+  ]
 }

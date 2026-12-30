@@ -352,3 +352,275 @@ int guidePriority(GuideContext context) => switch (context) {
       GuideContext.dailyChallenge => 2,
       GuideContext.stuck => 1,
     };
+
+// ---------------------------------------------------------------------------
+// First-time user experience (FTUE): first puzzle in under 60 seconds.
+//
+// Design contract, enforced by tests + tools/contracts:
+// * No account wall, rewarded ad, shop, wheel or mission prompt may stand
+//   between first launch and the first draggable piece. Language defaults
+//   from the device/session (Arabic first) and is changeable later; the
+//   welcome step is a single tap, not a carousel.
+// * The whole guided path budgets 53s and the player is *inside* the first
+//   puzzle after step 2 (15s budget). Steps 3-5 teach by doing on that
+//   real 16-piece board (largest pieces the game ships), never on a fake
+//   demo that must be replayed for real.
+// * Every step is skippable, progress is persisted after each step, and an
+//   interrupted FTUE resumes at the next unfinished step instead of
+//   restarting. Returning players who already finished a puzzle never see
+//   it. Skipping/completing grants nothing: rewards stay server-owned.
+//
+// Wiring (owned by main/screens/gameplay, not this file): on first launch
+// route straight to the first bundled/unlocked level with
+// `FtueProgress.nextStep` driving the guide bubble (GuideTips), call
+// `progress.advance(step)` + persist `toJson()` on each real action
+// (first drag, first snap, preview/hint open, completion), and honour
+// `FtuePlan.requiresAccountBeforeFirstPuzzle == false` by offering guest/
+// offline practice instead of a login wall.
+// ---------------------------------------------------------------------------
+
+/// Ordered FTUE steps. Declaration order is the teaching order.
+enum FtueStep {
+  languageAndWelcome,
+  startFirstPuzzle,
+  dragFirstPiece,
+  snapFirstPiece,
+  previewOrHint,
+  celebrateAndNext,
+}
+
+/// One FTUE step: time budget, bilingual copy and whether it may block
+/// the puzzle (only the two pre-puzzle steps may, and only briefly).
+class FtueStepSpec {
+  const FtueStepSpec({
+    required this.step,
+    required this.budget,
+    required this.text,
+    required this.skippable,
+    required this.blocksPuzzle,
+  });
+  final FtueStep step;
+
+  /// Target seconds a new player needs for this step. Budgets are a
+  /// product contract (sum < 60s), not a countdown shown to the player:
+  /// exceeding one never fails, locks or shames anyone.
+  final Duration budget;
+  final GuideTipText text;
+  final bool skippable;
+  final bool blocksPuzzle;
+}
+
+/// The FTUE plan and its hard limits.
+class FtuePlan {
+  const FtuePlan();
+
+  /// First board uses the largest pieces the game ships (16), matching
+  /// extra-large accessibility mode, so the first success is easy to aim.
+  static const int firstPuzzlePieceCount = 16;
+
+  /// Nothing monetised or account-shaped gates the first puzzle.
+  static const bool requiresAccountBeforeFirstPuzzle = false;
+  static const bool requiresRewardedAdBeforeFirstPuzzle = false;
+  static const bool showsShopOrWheelBeforeFirstPuzzle = false;
+
+  /// Hard ceiling for the whole guided path.
+  static const Duration maxTotalBudget = Duration(seconds: 60);
+
+  static const List<FtueStepSpec> steps = [
+    FtueStepSpec(
+      step: FtueStep.languageAndWelcome,
+      budget: Duration(seconds: 8),
+      skippable: true,
+      blocksPuzzle: true,
+      text: GuideTipText(
+        ar: 'أهلًا بيك في PuzzleQuest! أنا نور. دوس «العب» وهنبدأ أول صورة على طول.',
+        en: "Welcome to PuzzleQuest! I'm Noor. Tap Play and we'll start your first picture right away.",
+        actionAr: 'العب',
+        actionEn: 'Play',
+      ),
+    ),
+    FtueStepSpec(
+      step: FtueStep.startFirstPuzzle,
+      budget: Duration(seconds: 7),
+      skippable: true,
+      blocksPuzzle: true,
+      text: GuideTipText(
+        ar: 'دي أول صورة ليك: ١٦ قطعة كبيرة بس. يلا بينا!',
+        en: 'This is your first picture: just 16 big pieces. Let\'s go!',
+        actionAr: 'ابدأ الصورة',
+        actionEn: 'Start puzzle',
+      ),
+    ),
+    FtueStepSpec(
+      step: FtueStep.dragFirstPiece,
+      budget: Duration(seconds: 15),
+      skippable: true,
+      blocksPuzzle: false,
+      text: GuideTipText(
+        ar: 'اسحب أي قطعة من تحت وحركها فوق اللوحة.',
+        en: 'Drag any piece from the tray and move it over the board.',
+      ),
+    ),
+    FtueStepSpec(
+      step: FtueStep.snapFirstPiece,
+      budget: Duration(seconds: 10),
+      skippable: true,
+      blocksPuzzle: false,
+      text: GuideTipText(
+        ar: 'قرّب القطعة من مكانها وهتلزق لوحدها. جرّب قطع الحواف الأول!',
+        en: 'Bring the piece near its spot and it will snap in. Try edge pieces first!',
+      ),
+    ),
+    FtueStepSpec(
+      step: FtueStep.previewOrHint,
+      budget: Duration(seconds: 8),
+      skippable: true,
+      blocksPuzzle: false,
+      text: GuideTipText(
+        ar: 'لو وقفت، شوف الصورة الكاملة لحظة أو استخدم التلميح.',
+        en: 'If you get stuck, peek at the full picture or use a hint.',
+      ),
+    ),
+    FtueStepSpec(
+      step: FtueStep.celebrateAndNext,
+      budget: Duration(seconds: 5),
+      skippable: true,
+      blocksPuzzle: false,
+      text: GuideTipText(
+        ar: 'برافو! كده عرفت الأساسيات. القرية مستنياك تكملها صورة ورا صورة.',
+        en: 'Well done! That is everything you need. The village is waiting, one picture at a time.',
+        actionAr: 'كمّل',
+        actionEn: 'Continue',
+      ),
+    ),
+  ];
+
+  /// Sum of every step budget (53s with the defaults above).
+  static Duration get totalBudget =>
+      steps.fold(Duration.zero, (sum, spec) => sum + spec.budget);
+
+  /// Budget until the player is inside the first puzzle (15s): only the
+  /// blocking pre-puzzle steps count.
+  static Duration get budgetToFirstPuzzle => steps
+      .where((spec) => spec.blocksPuzzle)
+      .fold(Duration.zero, (sum, spec) => sum + spec.budget);
+
+  static FtueStepSpec specFor(FtueStep step) =>
+      steps.firstWhere((spec) => spec.step == step);
+}
+
+/// Persisted FTUE progress. Immutable; [advance]/[skip] return the next
+/// value to store (SharedPreferences JSON, next to the guide history).
+class FtueProgress {
+  const FtueProgress({
+    this.completedSteps = const {},
+    this.startedAtMs,
+    this.skipped = false,
+  });
+
+  final Set<FtueStep> completedSteps;
+
+  /// First-launch timestamp for the <60s budget check; null until started.
+  final int? startedAtMs;
+  final bool skipped;
+
+  bool get isComplete =>
+      FtueStep.values.every(completedSteps.contains);
+
+  /// Next step to teach, or null when finished/skipped. This is also the
+  /// resume point after the app is killed mid-FTUE.
+  FtueStep? get nextStep {
+    if (skipped || isComplete) return null;
+    for (final step in FtueStep.values) {
+      if (!completedSteps.contains(step)) return step;
+    }
+    return null;
+  }
+
+  bool get isInsideFirstPuzzle =>
+      completedSteps.contains(FtueStep.startFirstPuzzle);
+
+  /// Record a real player action. Idempotent (re-advancing a done step is
+  /// a no-op) and order-tolerant (a fast player who snaps before the drag
+  /// tip renders still gets credit for both once each action fires).
+  FtueProgress advance(FtueStep step, {DateTime? now}) {
+    if (skipped || completedSteps.contains(step)) return this;
+    return FtueProgress(
+      completedSteps: {...completedSteps, step},
+      startedAtMs: startedAtMs ?? now?.millisecondsSinceEpoch,
+      skipped: skipped,
+    );
+  }
+
+  /// Skip the rest forever. Skipping is a first-class choice, offered on
+  /// every step, and never punished or re-prompted.
+  FtueProgress skip() => FtueProgress(
+        completedSteps: completedSteps,
+        startedAtMs: startedAtMs,
+        skipped: true,
+      );
+
+  /// Whether the guided path is still inside its 60s budget. Unknown
+  /// start time counts as inside (never block a player on missing data).
+  bool withinBudget(DateTime now) {
+    final started = startedAtMs;
+    if (started == null) return true;
+    final elapsedMs = now.millisecondsSinceEpoch - started;
+    return elapsedMs >= 0 && elapsedMs < FtuePlan.maxTotalBudget.inMilliseconds;
+  }
+
+  Map<String, dynamic> toJson() => {
+        'v': 1,
+        'steps': [for (final step in completedSteps) step.name],
+        if (startedAtMs != null) 'started_at_ms': startedAtMs,
+        'skipped': skipped,
+      };
+
+  /// Tolerant decode: unknown step names are dropped, garbage becomes a
+  /// fresh (not skipped, not complete) progress.
+  factory FtueProgress.fromJson(Map<String, dynamic> json) {
+    final raw = json['steps'];
+    final steps = <FtueStep>{};
+    if (raw is List) {
+      for (final value in raw) {
+        for (final step in FtueStep.values) {
+          if (step.name == value) steps.add(step);
+        }
+      }
+    }
+    return FtueProgress(
+      completedSteps: steps,
+      startedAtMs:
+          json['started_at_ms'] is int ? json['started_at_ms'] as int : null,
+      skipped: json['skipped'] == true,
+    );
+  }
+}
+
+/// Whether FTUE should run at all. A player who already completed any
+/// puzzle (e.g. reinstalled, or finished before this shipped) is never
+/// sent back to school; a disabled guide suppresses the bubbles but the
+/// direct-to-first-puzzle routing should still apply.
+bool ftueShouldRun({
+  required FtueProgress progress,
+  required bool hasCompletedAnyPuzzle,
+  bool guideEnabled = true,
+}) =>
+    guideEnabled &&
+    !hasCompletedAnyPuzzle &&
+    !progress.skipped &&
+    !progress.isComplete;
+
+/// Copy for [step] in the player's language (`arabic` mirrors
+/// `PuzzleSession.arabic`; direction is RTL iff Arabic).
+({String body, String? action, bool isRtl}) ftueStepCopy(
+  FtueStep step, {
+  required bool arabic,
+}) {
+  final text = FtuePlan.specFor(step).text;
+  return (
+    body: arabic ? text.ar : text.en,
+    action: arabic ? text.actionAr : text.actionEn,
+    isRtl: arabic,
+  );
+}

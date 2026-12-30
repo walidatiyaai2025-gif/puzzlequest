@@ -98,6 +98,8 @@ final class Game {
     public function unlocked(int $uid,object $level): bool {
         $world=DB::table('worlds')->where('id',$level->world_id)->first();
         if(!$level->published||!$level->active_revision_id||!$world?->published)return false;
+        // Completed levels must remain replayable even if CMS relinks predecessor.
+        if(DB::table('progress')->where('user_id',$uid)->where('level_id',$level->id)->where('best_stars','>=',1)->exists())return true;
         // Published worlds are independent choices, not a single linear
         // campaign. World position is display ordering only.
         if(!$level->previous_level_id)return true;
@@ -135,7 +137,7 @@ final class Game {
                 $files[$f]=['url'=>secure_url('api/v1/content/'.$l->id.'/'.$rev->revision.'/'.$f),'sha256'=>$hash];
             }
             $previous=$l->previous_level_id?$levelById->get($l->previous_level_id):null;
-            $unlocked=$uid!==null&&(!$l->previous_level_id||($previous&&(
+            $unlocked=$uid!==null&&($progress->has($l->id)||!$l->previous_level_id||($previous&&(
                 $previous->world_id!==$l->world_id?(int)$l->position===1:$progress->has($previous->id))));
             $limit=self::standardTimeLimit((int)$v['piece_count']);
             $levels[]=['id'=>$l->id,'world_id'=>$l->world_id,'display_code'=>$l->display_code,
@@ -253,8 +255,19 @@ final class Game {
     }
     public function owned(int $uid,string $id): object { $a=DB::table('attempts')->where('id',$id)->where('user_id',$uid)->lockForUpdate()->first();if(!$a)Json::fail('attempt_not_found',404);return $a; }
     public function elapsed(object $a): int { return (int)$a->elapsed_ms+($a->active_since?(int)max(0,CarbonImmutable::parse($a->active_since)->diffInMilliseconds(now())):0); }
+    /** Recovery: all pieces placed but finish never ran (lost completing
+     * response / dedupe retry). Idempotently complete instead of leaving
+     * the attempt playing forever at e.g. 36/36. */
+    private function reconcileComplete(int $uid,object $a): object {
+        if($a->offline||!in_array($a->state,['playing','paused','ad_playing'],true))return $a;
+        $v=Json::read($a->snapshot);$placed=Json::read($a->placed);
+        if(count($placed)<(int)($v['piece_count']??0)||empty($v['piece_count']))return $a;
+        $elapsed=min($this->elapsed($a),max(0,$this->effectiveLimitMs($a,$v)-1));
+        $this->finish($uid,$a->id,$elapsed,true);
+        return $this->owned($uid,$a->id);
+    }
     public function view(int $uid,string $id): array {
-        $a=$this->owned($uid,$id);$v=Json::read($a->snapshot);$elapsed=$this->elapsed($a);
+        $a=$this->reconcileComplete($uid,$this->owned($uid,$id));$v=Json::read($a->snapshot);$elapsed=$this->elapsed($a);
         $coins=0;$bonusClaimed=false;$doubleClaimed=false;$doubleCoins=0;
         $arenaRun=DB::table('friend_challenge_runs')->where('attempt_id',$id)->first();
         $granted=DB::table('reward_requests')->where('attempt_id',$id)

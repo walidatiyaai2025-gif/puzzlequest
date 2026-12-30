@@ -138,6 +138,26 @@ final class ReadPerformanceContractTest extends TestCase {
         $this->assertDatabaseMissing('game_events',['id'=>$fresh['event_id']]);
     }
 
+    public function test_dedupe_retry_completes_fully_placed_attempt_idempotently(): void {
+        $uid=$this->player('Completion reconcile');
+        $level=DB::table('levels')->join('worlds','worlds.id','=','levels.world_id')
+            ->where('worlds.published',true)->where('levels.published',true)->whereNull('levels.previous_level_id')->first(['levels.*']);
+        $game=app(\App\Services\Game::class);
+        $attempt=$game->start(DB::table('users')->find($uid),$level->id)['id'];
+        $snapshot=\App\Support\Json::read(DB::table('attempts')->where('id',$attempt)->value('snapshot'));
+        $pieces=$snapshot['manifest']['pieces'];
+        // Simulate lost completing response: every piece placed, still playing.
+        DB::table('attempts')->where('id',$attempt)->update([
+            'placed'=>\App\Support\Json::encode(array_column($pieces,'id')),'state'=>'playing','elapsed_ms'=>60000]);
+        $event=['event_id'=>(string)Str::uuid(),'piece_id'=>$pieces[0]['id'],'anchor'=>$pieces[0]['snap_anchor_px']];
+        $result=DB::transaction(fn()=>$game->eventBatch($uid,$attempt,[$event]));
+        $this->assertSame('completed',$result['state']);
+        $this->assertCount(count($pieces),$result['placed_piece_ids']);
+        $again=DB::transaction(fn()=>$game->eventBatch($uid,$attempt,[$event]));
+        $this->assertSame('completed',$again['state']);
+        $this->assertSame($result['coins_awarded'],$again['coins_awarded']);
+    }
+
     public function test_measured_mission_window_migration_is_present_and_retry_safe(): void {
         $schema=\Illuminate\Support\Facades\Schema::class;
         $this->assertTrue($schema::hasIndex('attempts','pq_attempts_mission_window'));
@@ -407,5 +427,30 @@ final class ReadPerformanceContractTest extends TestCase {
         $entries[11]['modified']=$now-3600;
         $plan=\App\Services\Backups::retentionPlan($entries,['backups/8.pqb'],$now);
         $this->assertSame('recent_reserve',$plan['entries'][0]['reason']);
+    }
+
+    public function test_hundred_piece_budget_bounds_pack_cache_and_downloads(): void {
+        $budget=PerformancePolicy::budget();
+        $this->assertSame([16,36,64,100],$budget['supported_piece_counts']);
+        $this->assertSame(100,$budget['max_piece_count']);
+        $this->assertSame(201,$budget['max_level_asset_count']);
+        $this->assertSame(1,$budget['max_concurrent_downloads']);
+        $this->assertSame(20*1024*1024,$budget['max_asset_bytes']);
+        $this->assertSame(12*1024*1024,$budget['max_level_pack_bytes']);
+        $this->assertSame(256*1024*1024,$budget['max_content_cache_bytes']);
+        // 960x960 master + 100 pieces at 128x128 RGBA.
+        $this->assertSame(10240000,PerformancePolicy::decodedBytesEstimate(100));
+        $this->assertLessThanOrEqual($budget['max_decoded_puzzle_bytes'],
+            PerformancePolicy::decodedBytesEstimate(100));
+        $this->assertTrue(PerformancePolicy::levelPackWithinBudget(100,12*1024*1024));
+        $this->assertFalse(PerformancePolicy::levelPackWithinBudget(100,12*1024*1024+1));
+        $this->assertFalse(PerformancePolicy::levelPackWithinBudget(144,1));
+        $this->assertTrue(PerformancePolicy::cacheWithinBudget(256*1024*1024));
+        $this->assertFalse(PerformancePolicy::cacheWithinBudget(256*1024*1024+1));
+        $this->assertFalse(PerformancePolicy::cacheWithinBudget(-1));
+        // The client payload carries the budget additively (schema v1).
+        $client=PerformancePolicy::client();
+        $this->assertSame(1,$client['schema_version']);
+        $this->assertSame($budget,$client['budget']);
     }
 }

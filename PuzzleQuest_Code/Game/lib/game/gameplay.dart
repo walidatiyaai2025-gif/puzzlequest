@@ -854,7 +854,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
         _offlineTicket=activeAttempt['offline']==true;
         _practice=widget.practice;
         _pendingSave=journal.events.isNotEmpty && activeAttempt['offline']!=true && !_practice;
-        _localComplete = (_offlineTicket || _practice) && manifest.pieces.every((piece) => journal.placed.contains(piece.id));
+        _localComplete = manifest.pieces.isNotEmpty && manifest.pieces.every((piece) => journal.placed.contains(piece.id));
         _syncPending = _localComplete && !_practice;
       });
       _analyticsStart();
@@ -862,12 +862,14 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
         unawaited(_awaitBothReady(game));
         return;
       }
-      if(_paused && activeAttempt['offline']!=true &&
+      if(_paused && !_localComplete && activeAttempt['offline']!=true &&
           !_practice && _remaining>0){
         await _resume(); // Only start the local clock after server ACK.
       }
       if (_localComplete) {
+        _stopwatch.stop();
         widget.onLocalCompleted?.call();
+        _startMatchTicker();
         unawaited(retryCompletion());
         return;
       }
@@ -885,10 +887,11 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
     _hudRemaining.value=_remaining;
     _ticker?.cancel();
     _ticker=Timer.periodic(const Duration(milliseconds:300),(_){
-      if(!mounted||!_gameForeground||!_sameAttemptAccount||_finished||_paused||_waitingLiveStart)return;
+      if(!mounted||!_gameForeground||!_sameAttemptAccount||_finished||(_paused&&!_localComplete)||_waitingLiveStart)return;
       if(_localComplete){
-        if(_pendingSave&&!_submitting&&(_syncNextRetryAt==null||!DateTime.now().isBefore(_syncNextRetryAt!))){
-          unawaited(_retryPendingSave());
+        if(!_submitting&&(_syncNextRetryAt==null||!DateTime.now().isBefore(_syncNextRetryAt!))&&
+            DateTime.now().difference(_lastSaveRetry)>=const Duration(seconds:3)){
+          _lastSaveRetry=DateTime.now();unawaited(retryCompletion());
         }
         return;
       }
@@ -1146,6 +1149,12 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
     await journal.acknowledgePieces(acknowledged);
     if(!mounted||_exiting||!_sameAttemptAccount||!identical(journal,_journal)||id!=_attemptId||_finished)return;
     if(mounted)setState(()=>_pendingSave=journal.events.isNotEmpty);
+    final manifest=_manifest;
+    if(result['state']!='completed'&&manifest!=null&&manifest.pieces.isNotEmpty&&
+        manifest.pieces.every((piece)=>acknowledged.contains(piece.id))){
+      _localComplete=true;_syncPending=true;_stopwatch.stop();
+      _syncNextRetryAt=DateTime.now().add(const Duration(seconds:3));
+    }
     if (result['state']=='completed') {
       _stopwatch.stop();_finished=true;_analyticsComplete(result);
       await journal.discardAfterServerConfirmation();
@@ -1402,8 +1411,18 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
       } finally {
         if (mounted) setState(() => _submitting = false);
       }
-    } else {
+    } else if (_journal!=null && _journal!.events.isNotEmpty) {
       await _retryPendingSave();
+    } else if (_attemptId!=null && !_finished) {
+      // All pieces acknowledged but completion never confirmed: ask the
+      // server for the authoritative attempt (backend reconciles 36/36).
+      try {
+        final result=await widget.session.api.get('attempts/$_attemptId');
+        await _handleServerEvents(result);
+      } catch (error) {
+        _noteSyncFailure(error);
+        if(mounted)setState(()=>_syncPending=true);
+      }
     }
   }
 
@@ -1623,6 +1642,7 @@ class PuzzleGameplayState extends State<PuzzleGameplay> with WidgetsBindingObser
       }
       if (_remainingPieces.isEmpty) {
         _localComplete = true;
+        if(!_practice)_syncPending=true;
         _stopwatch.stop();
         if (mounted) widget.onLocalCompleted?.call();
       }
