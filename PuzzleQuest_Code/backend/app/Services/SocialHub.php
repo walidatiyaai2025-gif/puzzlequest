@@ -243,7 +243,7 @@ final class SocialHub {
     public function clubs(object $u): array {
         $this->requirePlayer($u);
         $capacity = $this->knob('club.capacity', 30, 1, 1000);
-        $rows = DB::table('clubs')
+        $rows = DB::table('clubs')->whereNull('clubs.hidden_at')
             ->leftJoin('club_members', 'club_members.club_id', '=', 'clubs.id')
             ->groupBy('clubs.id', 'clubs.name', 'clubs.emblem', 'clubs.created_at')
             ->selectRaw('clubs.id, clubs.name, clubs.emblem, COUNT(club_members.id) as member_count')
@@ -254,6 +254,7 @@ final class SocialHub {
                 'capacity' => $capacity])->values()->all()];
     }
     public function createClub(object $u, string $name, ?string $emblem): array {
+        UgcModeration::assertClean($name);
         $uid = $this->requirePlayer($u);
         return DB::transaction(function () use ($uid, $name, $emblem) {
             DB::table('users')->where('id', $uid)->lockForUpdate()->first();

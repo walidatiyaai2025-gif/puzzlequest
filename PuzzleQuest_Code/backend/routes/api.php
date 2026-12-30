@@ -86,6 +86,8 @@ Route::prefix('v1')->middleware('throttle:api')->group(function(){
             Route::post('social/requests/{id}/decline',[$social,'decline'])->whereUuid('id');
             Route::post('social/friends/{id}/remove',[$social,'remove'])->whereNumber('id');
             Route::post('social/friends/{id}/block',[$social,'block'])->whereNumber('id');
+            Route::post('social/users/{id}/report',[\App\Http\Controllers\SafetyController::class,'report'])->whereNumber('id')->middleware('throttle:20,1');
+            Route::get('social/blocked',[\App\Http\Controllers\SafetyController::class,'blocked']);
             Route::post('social/friends/{id}/unblock',[$social,'unblock'])->whereNumber('id');
             Route::post('social/challenges',[$social,'create'])->middleware('throttle:identity');
             Route::post('social/challenges/{id}/accept',[$social,'challengeAccept'])->whereUuid('id');

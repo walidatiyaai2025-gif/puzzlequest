@@ -5,7 +5,6 @@ import 'package:share_plus/share_plus.dart';
 import '../core/models.dart';
 import '../core/session.dart';
 import '../core/theme.dart';
-import 'social_wave4_panel.dart';
 
 /// Challenge invitation is independent of the stage unlock state: the server
 /// verifies published content, the accepted friendship and the pinned revision.
@@ -56,8 +55,8 @@ Future<bool> showFriendChallengePicker(BuildContext context,
                 selected:mode=='live',onSelected:(_)=>update(()=>mode='live')),
             ]),
             const SizedBox(height:10),
-            Text(session.tr('نفس قطع البازل ونفس الوقت للطرفين. بدون مساعدات أو إعلانات أثناء المنافسة. التحدي غير المتزامن له مكافأة عملات من السيرفر للفائز والخاسر (بحدود يومية).',
-              'Same puzzle revision and clock for both. No boosters or rewarded ads during challenges. Async races pay a server coin reward to winner and loser (daily caps apply).'),
+            Text(session.tr('نفس قطع البازل ونفس الوقت للطرفين. بدون مساعدات أو إعلانات أثناء المنافسة.',
+              'Same puzzle revision and clock for both. No boosters or rewarded ads during challenges.'),
               style:Theme.of(sheet).textTheme.bodySmall),
             const SizedBox(height:12),
             FilledButton.icon(onPressed:()=>Navigator.pop(sheet,{
@@ -234,6 +233,32 @@ class _FriendsArenaScreenState extends State<FriendsArenaScreen> {
     if(!_current(epoch,bearer)||confirmed!=true)return;
     await _act(()=>s.api.post('social/challenges',{'friend_user_id':number(friend['player_id']),'mode':'general'}));
   }
+  Future<void> _report(Map<String,dynamic> f)async{
+    final id=number(f['player_id']);
+    String reason='harassment'; bool alsoBlock=true;
+    final ok=await showDialog<bool>(context:context,builder:(ctx)=>StatefulBuilder(
+      builder:(ctx,setLocal)=>AlertDialog(
+        title:Text(s.tr('إبلاغ عن لاعب','Report player')),
+        content:Column(mainAxisSize:MainAxisSize.min,children:[
+          for(final r in const [('harassment','مضايقة','Harassment'),('hate','كراهية','Hate'),
+              ('sexual','محتوى جنسي','Sexual content'),('spam','إزعاج','Spam'),
+              ('cheating','غش','Cheating'),('impersonation','انتحال','Impersonation'),
+              ('other','أخرى','Other')])
+            RadioListTile<String>(value:r.$1,groupValue:reason,dense:true,
+              title:Text(s.tr(r.$2,r.$3)),
+              onChanged:(v)=>setLocal(()=>reason=v??reason)),
+          CheckboxListTile(value:alsoBlock,dense:true,
+            title:Text(s.tr('حظر هذا اللاعب أيضًا','Also block this player')),
+            onChanged:(v)=>setLocal(()=>alsoBlock=v??true)),
+        ]),
+        actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),
+            child:Text(s.tr('إلغاء','Cancel'))),
+          FilledButton(onPressed:()=>Navigator.pop(ctx,true),
+            child:Text(s.tr('إرسال البلاغ','Send report')))])));
+    if(ok!=true||!mounted)return;
+    await _act(()=>s.api.post('social/users/$id/report',
+      {'reason':reason,'context':'friend','block':alsoBlock}));
+  }
   Widget _friend(Map<String,dynamic> f)=>Card(
     color:const Color(0xFF23123F),margin:const EdgeInsets.symmetric(vertical:4),
     child:ListTile(
@@ -251,12 +276,14 @@ class _FriendsArenaScreenState extends State<FriendsArenaScreen> {
             unawaited(_chooseGeneral(f));
           }else if(action=='remove')_act(()=>s.api.post('social/friends/$id/remove'));
           else if(action=='block')_act(()=>s.api.post('social/friends/$id/block'));
+          else if(action=='report')unawaited(_report(f));
         },
         itemBuilder:(_)=>[
           PopupMenuItem(value:'live',child:Text(s.tr('⚔️ تحدي مباشر','⚔️ Live challenge'))),
           PopupMenuItem(value:'general',child:Text(s.tr('تحدي عام','General challenge'))),
           PopupMenuItem(value:'remove',child:Text(s.tr('إلغاء الصداقة','Remove friend'))),
           PopupMenuItem(value:'block',child:Text(s.tr('حظر','Block'))),
+          PopupMenuItem(value:'report',child:Text(s.tr('🚩 إبلاغ','🚩 Report'))),
         ]),
     ));
   Widget _request(Map<String,dynamic> req) {
@@ -318,10 +345,6 @@ class _FriendsArenaScreenState extends State<FriendsArenaScreen> {
         if(state=='completed'&&c['finish_reason']=='forfeit'||state=='completed'&&c['finish_reason']=='disconnect')
           Text(s.tr('انتهى التحدي بسبب انسحاب أو انقطاع الاتصال','Challenge decided by forfeit or disconnect'),
             style:const TextStyle(fontSize:11,color:PQColors.gold)),
-        if(state=='completed'&&number(obj(c['reward'])['coins'])>0)Text(
-          s.tr('🎁 مكافأتك: ${number(obj(c['reward'])['coins'])} عملة',
-            '🎁 Your reward: ${number(obj(c['reward'])['coins'])} coins'),
-          style:const TextStyle(color:PQColors.gold,fontWeight:FontWeight.bold)),
         if(state=='completed')Text(
           c['winner_id']==null?s.tr('تعادل','Draw'):
           number(c['winner_id'])==me?s.tr('🏆 فزت!','🏆 You won!'):
@@ -348,9 +371,6 @@ class _FriendsArenaScreenState extends State<FriendsArenaScreen> {
           if(state=='completed')TextButton.icon(
             onPressed:_acting?null:()=>_act(()=>s.api.get('social/challenges/$id')),
             icon:const Icon(Icons.refresh),label:Text(s.tr('تحديث','Refresh'))),
-          if(state=='completed')TextButton.icon(
-            onPressed:_acting?null:()=>unawaited(showShareResultCard(context,s,challengeId:id)),
-            icon:const Icon(Icons.share),label:Text(s.tr('مشاركة النتيجة','Share result'))),
         ]),
       ])));
   }
@@ -406,7 +426,6 @@ class _FriendsArenaScreenState extends State<FriendsArenaScreen> {
           challenges.isEmpty?Text(s.tr('لا توجد تحديات بعد.',
             'No challenges yet.')):
           Column(children:challenges.map(_challenge).toList())),
-        SocialWave4Panel(session:s),
       ]));
   }
 }
